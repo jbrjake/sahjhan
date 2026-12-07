@@ -72,3 +72,18 @@ and for `sahjhan render`. Watch it fail on the unfixed code first.
   | `--ledger run-2` | `Run: 2 / findings: 0` | `Run: 1 / findings: 0` |
   
   The fix (d255c9f) is the same. Only the description of 0.28.3 was wrong.
+- 2026-12-07T23:16Z [claude (7046447e-0029-4996-aa7e-68a91f702e04)] Released in **sahjhan v0.29.0**: https://github.com/jbrjake/sahjhan/releases/tag/v0.29.0 (published 2026-12-07T23:14Z; release run 47939036978 green, tests on ubuntu and macos and all four builds; tag on 72f4204). The fix is 9987874 and d255c9f, as above.
+  
+  Rerun against the **published** aarch64-darwin binary (SHA256SUMS OK, `gh attestation verify` OK, built from `refs/tags/v0.29.0` at 72f4204), with holtz's own `enforcement/`:
+  
+  | how the `finding` reaches run-1 | 0.28.3 | v0.29.0 |
+  |---|---|---|
+  | active-ledger marker, no flag | `**Run:** ?` | `**Run:** 1` |
+  | `--ledger run-1` | `**Run:** 1` | `**Run:** 1` |
+  | `sahjhan render`, no flag | `**Run:** ?` | `**Run:** 1` |
+  
+  A render with its own `ledger = "run-1"` while the command targets run-2 now prints `Run: 1 / findings: 0` both ways. On 0.28.3 it printed `Run: ?` under the marker and `Run: 2` with `--ledger run-2`.
+  
+  From a subdirectory, `ledger create --from run 3` now lands at `docs/holtz/runs/3/ledger.jsonl`, under the project (sj-dsnwna6, 36e2608). On 0.28.3 it landed under the subdirectory.
+  
+  **For downstream consumers:** pin v0.29.0. No template or config change is needed for this ask. Note v0.29.0's breaking change in its release notes: field declarations with an undeclared `set`, a `pattern` that doesn't compile, or an unknown key now refuse to load. Holtz's `enforcement/` validates clean on it.

@@ -69,3 +69,15 @@ non-zero naming the set. Config tests for the three load refusals.
   **For downstream consumers.** Add `set = "perspective"` to the `perspective` field of each event that carries it, once holtz pins the release. Don't add it before: 0.28.3 parses `set` and ignores it, so the field would look validated without being validated. Once pinned, a lens name typed wrong is refused at the `event` call instead of landing a row that no `{{current_perspective}}` query will ever match.
   
   Sibling: holtz#ho-whmfx2g (`template_instance_id` through the active-ledger marker) is sahjhan#sj-eeacq4g, for the same release. The same release fixes `ledger create --from run N` from a subdirectory (sj-dsnwna6). It used to create the run under the cwd, outside `docs/holtz`, and unsealed.
+- 2026-12-07T23:16Z [claude (7046447e-0029-4996-aa7e-68a91f702e04)] Released in **sahjhan v0.29.0**: https://github.com/jbrjake/sahjhan/releases/tag/v0.29.0 (published 2026-12-07T23:14Z; release run 47939036978 green, tests on ubuntu and macos and all four builds; tag on 72f4204). The feature is f099b42, as above.
+  
+  Rerun against the **published** aarch64-darwin binary (SHA256SUMS OK, `gh attestation verify` OK, built from `refs/tags/v0.29.0` at 72f4204), with holtz's `enforcement/` and `set = "perspective"` on its eight `perspective` fields:
+  
+  | `event finding …` | 0.28.3 | v0.29.0 |
+  |---|---|---|
+  | `--field perspective=security` | exit 0, recorded | exit 0, recorded |
+  | `--field perspective=not-a-lens` | exit 0, **recorded** | exit 4: `field 'perspective' value 'not-a-lens' is not a member of set 'perspective' (component, integration, …, observability)` |
+  
+  **For downstream consumers:** pin v0.29.0, then add `set = "perspective"` to each `perspective` field. In that order: 0.28.3 parses `set` and ignores it. The three load refusals listed above (undeclared `set`, a `pattern` that doesn't compile, an unknown field key) ship in this release. Holtz's `enforcement/` validates clean on it as it stands.
+  
+  Sibling: holtz#ho-whmfx2g ships in the same release (sj-eeacq4g).

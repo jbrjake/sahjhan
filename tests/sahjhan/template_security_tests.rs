@@ -1,4 +1,4 @@
-// tests/template_security_tests.rs
+// tests/sahjhan/template_security_tests.rs
 //
 // Security-focused tests for template variable resolution and shell escaping.
 

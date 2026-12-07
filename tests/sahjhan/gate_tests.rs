@@ -1,4 +1,4 @@
-// tests/gate_tests.rs
+// tests/sahjhan/gate_tests.rs
 //
 // Integration tests for the gate evaluator — one test per gate type,
 // plus additional tests for timeout enforcement, snapshot resolution,

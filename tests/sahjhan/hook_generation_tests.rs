@@ -1,4 +1,4 @@
-// tests/hook_generation_tests.rs
+// tests/sahjhan/hook_generation_tests.rs
 //
 // Integration tests for hook script generation.
 

@@ -1,4 +1,4 @@
-// tests/batch_tests.rs
+// tests/sahjhan/batch_tests.rs
 //
 // `sahjhan batch <name>` — one transition applied to every item a named query
 // returns, per selected step.

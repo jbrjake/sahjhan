@@ -1,0 +1,18 @@
+[build]
+# The lint flags, once, for every invocation: `cargo test`, `cargo build`, a
+# `meshwork close`, rust-analyzer and CI alike. `RUSTFLAGS` is part of the
+# fingerprint of every unit, so a script that exported these while a bare
+# `cargo test` did not would keep two full copies of the dependency graph and
+# rebuild the world at every flip. No script sets them. Dependencies are
+# unaffected: cargo caps their lints (`--cap-lints allow`).
+rustflags = ["-D", "warnings"]
+rustdocflags = ["-D", "warnings"]
+
+# Intermediate build output (`deps/`, `incremental/`, build-script output, every
+# `.o` and test binary) goes outside `~/Documents`, which Spotlight and TCC
+# cover: every object written under that tree is queued for metadata import. A
+# template, because cargo expands neither `~` nor `$HOME` in a config value.
+# `target/` keeps the final artifacts, so `target/debug/sahjhan` is where it
+# always was; `cargo clean` empties both. CI pins this back to
+# `{workspace-root}/target` with `CARGO_BUILD_BUILD_DIR`, where its cache looks.
+build-dir = "{cargo-cache-home}/build/{workspace-path-hash}"

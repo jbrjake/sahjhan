@@ -12,6 +12,11 @@ on:
 permissions:
   contents: read
 
+# .cargo/config.toml sends intermediate build output out of ~/Documents on a
+# dev box; rust-cache caches target/, so a runner builds there instead.
+env:
+  CARGO_BUILD_BUILD_DIR: "{workspace-root}/target"
+
 jobs:
   test:
     strategy:

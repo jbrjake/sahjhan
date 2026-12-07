@@ -1,4 +1,4 @@
-// tests/lint_tests.rs
+// tests/sahjhan/lint_tests.rs
 //
 // Static integrity analysis (`sahjhan lint`, issue #32).
 //

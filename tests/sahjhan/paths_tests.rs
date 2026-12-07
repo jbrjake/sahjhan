@@ -1,4 +1,4 @@
-// tests/paths_tests.rs
+// tests/sahjhan/paths_tests.rs
 //
 // Project-root anchoring (holtz #85).
 //

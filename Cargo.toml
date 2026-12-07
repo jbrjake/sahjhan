@@ -32,3 +32,13 @@ zeroize = { version = "1", features = ["derive"] }
 tempfile = "3"
 assert_cmd = "2"
 predicates = "3"
+
+# Cargo's default is full DWARF for this crate and every dependency, which is
+# most of what a debug build of datafusion weighs. Line tables keep backtraces
+# readable; dependencies get none.
+[profile.dev]
+debug = "line-tables-only"
+split-debuginfo = "unpacked"
+
+[profile.dev.package."*"]
+debug = false

@@ -1,4 +1,4 @@
-// tests/auth_tests.rs
+// tests/sahjhan/auth_tests.rs
 //
 // Tests for restricted events, HMAC authentication (daemon-based),
 // and the ledger_lacks_event gate.

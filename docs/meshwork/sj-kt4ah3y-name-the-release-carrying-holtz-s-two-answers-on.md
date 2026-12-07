@@ -11,30 +11,40 @@ status: open
 created: 2026-12-07T22:21Z
 attachments: [attachments/sj-kt4ah3y/holtz-repro.sh, attachments/sj-kt4ah3y/holtz-set-repro.sh, attachments/sj-kt4ah3y/override-repro.sh]
 handoff: |
-  Waiting on the owner: review of `RELEASE-NOTES-v0.29.0.md` (repo root,
-  untracked) and an in-session OK to cut and push v0.29.0.
+  Waiting on the owner: an in-session OK to cut and push v0.29.0. The
+  notes are approved: `RELEASE-NOTES-v0.29.0.md` at the repo root,
+  untracked, as the owner revised it on 2026-12-07. Publish it exactly as
+  it stands, and re-read it first.
   
-  Proven on main at 9e8ce0f, against v0.28.3..HEAD:
+  README needs no change for this release (checked 2026-12-07). The
+  quick-start run on 0.28.3 and on this build gives byte-identical output,
+  matching README lines 22–45, and `validate` passes. Line 111, "`cargo
+  build --release` works on source", is true on stable 1.99. Cargo 1.85
+  and 1.90 ignore `build-dir` silently, and `RUSTFLAGS= cargo build
+  --release` opts a source build out of `-D warnings`. Still unchecked:
+  whether a rustc newer than 1.99 adds a warning sahjhan trips. No newer
+  toolchain is installed here.
+  
+  Proven on main against v0.28.3..HEAD:
   - `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D
-  warnings`, `cargo test` all clean (726 passed, 69 ignored in the
-  integration target; 92 lib; 1 doctest). The daemon e2e set
-  `daemon_record_event_tests::` passes with `--ignored` (9).
-  - `cargo build --release` passes under the new `.cargo/config.toml` `-D
-  warnings` (2m07s, no warnings). CI's release job builds four targets
-  with the same flags. Linux cfgs are covered by CI's ubuntu clippy, not
-  by this box.
-  - holtz's `enforcement/` and all three examples `validate` clean on this
-  build, so the new field refusals break none of them.
+  warnings` and `cargo test` are clean: 726 passed and 69 ignored in the
+  integration target, 92 lib, 1 doctest.
+  - `daemon_record_event_tests::` passes with `--ignored` (9).
+  - `cargo build --release` passes under `-D warnings` (2m07s, no
+  warnings).
+  - holtz's `enforcement/` and all three examples validate clean.
   
-  To cut, once the owner says so: bump `version` in Cargo.toml to 0.29.0,
-  run `cargo check`, commit `chore: bump version to 0.29.0` with
-  Cargo.lock; then `git tag -a v0.29.0 -m "v0.29.0 — event fields from
-  declared sets, and renders that name their run"`; then push main and the
-  tag. CI's release job pins CARGO_BUILD_BUILD_DIR to
-  `{workspace-root}/target`, which is new in this range. Watch that run
-  before anything else. Then `gh release edit v0.29.0 --notes-file
-  RELEASE-NOTES-v0.29.0.md` as the owner left it, and byte-compare it from
-  the API JSON.
+  To cut, once the owner says so:
+  1. Bump `version` in Cargo.toml to 0.29.0 and run `cargo check`.
+  2. Commit Cargo.toml and Cargo.lock as `chore: bump version to 0.29.0`.
+  3. `git tag -a v0.29.0 -m "v0.29.0 — event fields from declared sets,
+  and renders that name their run"`.
+  4. Push main, then the tag. Before that, check that origin is reachable:
+  `git fetch` failed over SSH from this sandbox on 2026-12-07.
+  5. Watch CI's release run. CI pins CARGO_BUILD_BUILD_DIR to
+  `{workspace-root}/target`, which is new in this range.
+  6. `gh release edit v0.29.0 --notes-file RELEASE-NOTES-v0.29.0.md`, then
+  compare the published body byte-for-byte using the API JSON.
   
   Then this task: rerun the three attached reproductions against the
   published binary, and comment the tag on the two answer tasks in this
@@ -63,3 +73,7 @@ are the act, and the store cannot check them.
 - 2026-12-07T22:21Z created
 - 2026-12-07T22:21Z handoff by claude (7046447e-0029-4996-aa7e-68a91f702e04)
 - 2026-12-07T22:21Z handoff by claude (7046447e-0029-4996-aa7e-68a91f702e04)
+- 2026-12-07T22:36Z handoff by claude (7046447e-0029-4996-aa7e-68a91f702e04)
+
+## comments
+- 2026-12-07T22:36Z [claude (7046447e-0029-4996-aa7e-68a91f702e04)] Owner, 2026-12-07, in session: approved the v0.29.0 notes as revised in RELEASE-NOTES-v0.29.0.md, and asked for README changes only if critical. Checked: none needed. Push permission has not been given.

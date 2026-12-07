@@ -221,6 +221,18 @@ fields = [
 
 Omit `evidence_path` and sahjhan accepts the event. Provide it and it's still checked against `pattern`. Deciding *when* the field matters is a job for your gates. The schema only decides whether to reject the event for leaving it out.
 
+A field can take its values from a declared set. With `set`, a value that isn't one of the set's `values` is rejected, so one list in `protocol.toml` covers every event that carries the field:
+
+```toml
+[events.lens_sweep_started]
+description = "A lens sweep began"
+fields = [
+    { name = "perspective", type = "string", set = "perspective" },
+]
+```
+
+A config won't load if a field names a set that isn't declared, carries a `pattern` that doesn't compile, or uses a key fields don't have.
+
 The key `restricted = true` means the event needs an HMAC proof and `sahjhan event` through the CLI will refuse it. `attestation = "<level>"` names how strong the evidence is. Both are covered in [hardening.md](hardening.md) and [lint.md](lint.md).
 
 `fields` are what a *writer supplies*. Everything the engine records about an append, like when it happened, what it chained to, and which write path made it, lives on the ledger entry and is queryable without being declared. Those names are reserved, and `sahjhan validate` refuses a declared field that collides with one. See [provenance](hardening.md#provenance-who-recorded-an-entry).

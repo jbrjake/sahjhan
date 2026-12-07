@@ -64,3 +64,11 @@ and for `sahjhan render`. Watch it fail on the unfixed code first.
   **For downstream consumers.** Nothing to change in holtz: `ledger_template = "run"` and `{{ template_instance_id | default(value="?") }}` work as written. Once the release is out, STATUS.md, PUNCHLIST.md, PUNCHLIST-ARCHIVE.md, DEFERRED.md and SUMMARY.md print the run all run, and nothing has to pass `--ledger` to get it.
   
   Sibling: holtz#ho-j0j2a5k (field `set =`) is sahjhan#sj-j65t7j9, for the same release.
+- 2026-12-07T22:21Z [claude (7046447e-0029-4996-aa7e-68a91f702e04)] Correction to the answer above. It says that before the fix, "a `ledger = "run-1"` render under an active run-2 printed `Run: 2`". On 0.28.3 that render printed `Run: ?` under the marker, because the marker never reached a render. It printed `Run: 2` over run-1's events only with `--ledger run-2`. I checked both on holtz's pinned 0.28.3 binary and on this build:
+  
+  | the command targets run-2 by | 0.28.3 | this fix |
+  |---|---|---|
+  | active-ledger marker | `Run: ? / findings: 0` | `Run: 1 / findings: 0` |
+  | `--ledger run-2` | `Run: 2 / findings: 0` | `Run: 1 / findings: 0` |
+  
+  The fix (d255c9f) is the same. Only the description of 0.28.3 was wrong.

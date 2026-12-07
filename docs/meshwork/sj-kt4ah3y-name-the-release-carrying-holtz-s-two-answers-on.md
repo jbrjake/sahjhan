@@ -37,7 +37,8 @@ handoff: |
   the API JSON.
   
   Then this task: rerun the three attached reproductions against the
-  published binary and comment the tag on sj-eeacq4g and sj-j65t7j9.
+  published binary, and comment the tag on the two answer tasks in this
+  task's `relates:` (holtz#ho-whmfx2g's and holtz#ho-j0j2a5k's).
 ---
 Unreleased on main after v0.28.3: 9987874 and d255c9f (a render names its
 run whatever picked the ledger, holtz#ho-whmfx2g), f099b42 (a field's `set`,
@@ -60,4 +61,5 @@ are the act, and the store cannot check them.
 
 ## log
 - 2026-12-07T22:21Z created
+- 2026-12-07T22:21Z handoff by claude (7046447e-0029-4996-aa7e-68a91f702e04)
 - 2026-12-07T22:21Z handoff by claude (7046447e-0029-4996-aa7e-68a91f702e04)

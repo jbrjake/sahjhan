@@ -13,13 +13,24 @@ use std::os::unix::net::UnixStream;
 use tempfile::tempdir;
 
 fn setup_dir() -> tempfile::TempDir {
+    setup_dir_with("", None)
+}
+
+/// `setup_dir`, with `protocol_extra` appended to protocol.toml and, when
+/// given, a renders.toml whose templates live in `enforcement/templates/`.
+/// Written before `init`, which seals the config.
+fn setup_dir_with(
+    protocol_extra: &str,
+    renders: Option<(&str, &[(&str, &str)])>,
+) -> tempfile::TempDir {
     let dir = tempdir().unwrap();
     let config_dir = dir.path().join("enforcement");
     std::fs::create_dir_all(&config_dir).unwrap();
 
     std::fs::write(
         config_dir.join("protocol.toml"),
-        r#"[protocol]
+        format!(
+            r#"[protocol]
 name = "test-record-event"
 version = "1.0.0"
 description = "record_event op test"
@@ -28,9 +39,18 @@ description = "record_event op test"
 managed = ["output"]
 data_dir = "output/.sahjhan"
 render_dir = "output"
-"#,
+{protocol_extra}"#
+        ),
     )
     .unwrap();
+
+    if let Some((renders_toml, templates)) = renders {
+        std::fs::write(config_dir.join("renders.toml"), renders_toml).unwrap();
+        std::fs::create_dir_all(config_dir.join("templates")).unwrap();
+        for (name, body) in templates {
+            std::fs::write(config_dir.join("templates").join(name), body).unwrap();
+        }
+    }
 
     std::fs::write(
         config_dir.join("states.toml"),
@@ -340,5 +360,61 @@ fn test_record_event_records_the_authenticated_script_path() {
     assert_eq!(
         events[0]["recorded_by"], "hook:hooks/theoretical_courier.py",
         "the identity the daemon verified is the identity it records"
+    );
+}
+
+#[test]
+#[ignore]
+fn test_record_event_render_names_the_ledger_the_marker_resolved() {
+    // The daemon takes no targeting flags at all, so a run ledger is only ever
+    // reached through the active-ledger marker. Its renders must still name
+    // the run (holtz#ho-whmfx2g).
+    let dir = setup_dir_with(
+        r#"
+[ledgers.run]
+description = "Per-run ledger"
+path_template = "output/runs/{template.instance_id}/ledger.jsonl"
+"#,
+        Some((
+            r#"
+[[renders]]
+target = "DEFERRED.md"
+template = "templates/deferred.md.tera"
+trigger = "on_event"
+event_types = ["finding_deferred"]
+"#,
+            &[(
+                "deferred.md.tera",
+                "Run: {{ template_instance_id | default(value=\"?\") }}\n",
+            )],
+        )),
+    );
+    Command::cargo_bin("sahjhan")
+        .unwrap()
+        .args([
+            "--config-dir",
+            "enforcement",
+            "ledger",
+            "create",
+            "--from",
+            "run",
+            "1",
+            "--activate",
+        ])
+        .current_dir(dir.path())
+        .assert()
+        .success();
+    let mut daemon = start_daemon(dir.path());
+    wait_for_socket(dir.path());
+
+    let req = r#"{"op": "record_event", "event_type": "finding_deferred", "fields": {"id": "F1", "reason": "theoretical"}}"#;
+    let resp = send_request(dir.path(), req);
+
+    stop_daemon(&mut daemon);
+
+    assert_eq!(resp["ok"], true, "record_event failed: {:?}", resp);
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("output/DEFERRED.md")).unwrap(),
+        "Run: 1\n"
     );
 }

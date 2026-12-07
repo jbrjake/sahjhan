@@ -11,15 +11,13 @@ use std::collections::HashMap;
 
 use crate::gates::evaluator::{evaluate_gates, GateContext};
 use crate::ledger::registry::LedgerMode;
-use crate::render::engine::RenderEngine;
 use crate::state::machine::StateMachine;
 
 use super::commands::{
-    build_state_params, determine_ledger_source, load_config, load_manifest, lock_manifest,
-    lock_manifest_shared, open_targeted_ledger, registry_path_from_config, resolve_config_dir,
-    resolve_data_dir, resolve_project_root, save_manifest, status_cache_path,
-    track_ledger_in_manifest, LedgerTargeting, EXIT_CONFIG_ERROR, EXIT_INTEGRITY_ERROR,
-    EXIT_SUCCESS, EXIT_USAGE_ERROR,
+    build_state_params, load_config, load_manifest, lock_manifest, lock_manifest_shared,
+    open_targeted_ledger, render_engine_for, resolve_config_dir, resolve_data_dir,
+    resolve_project_root, save_manifest, status_cache_path, track_ledger_in_manifest,
+    LedgerTargeting, EXIT_CONFIG_ERROR, EXIT_INTEGRITY_ERROR, EXIT_SUCCESS, EXIT_USAGE_ERROR,
 };
 use super::output::{
     CommandOutput, CommandResult, EventOnlyStatusData, GateResultData, MemberData, SetSummaryData,
@@ -49,7 +47,7 @@ pub fn cmd_status(
         }
     };
 
-    let (ledger, mode) = match open_targeted_ledger(&config, targeting, &config_path) {
+    let (ledger, target) = match open_targeted_ledger(&config, targeting, &config_path) {
         Ok(lm) => lm,
         Err((code, msg)) => {
             let error_code = if code == EXIT_INTEGRITY_ERROR {
@@ -66,7 +64,7 @@ pub fn cmd_status(
     };
 
     // Event-only ledger: terse single-line output
-    if let Some(LedgerMode::EventOnly) = mode {
+    if let Some(LedgerMode::EventOnly) = target.mode {
         let event_count = ledger.len();
         let (chain_valid, chain_error) = match ledger.verify() {
             Ok(()) => (true, None),
@@ -82,7 +80,8 @@ pub fn cmd_status(
         ));
     }
 
-    let (ledger_name, ledger_source) = determine_ledger_source(targeting, &config);
+    let ledger_name = target.display_name();
+    let ledger_source = target.source.label().to_string();
 
     let _data_dir = resolve_data_dir(&config.paths.data_dir);
     let _manifest = match lock_manifest_shared(&_data_dir).and_then(|lock| load_manifest(&lock)) {
@@ -248,7 +247,7 @@ pub fn cmd_set_status(
         ));
     }
 
-    let (ledger, _mode) = match open_targeted_ledger(&config, targeting, &config_path) {
+    let (ledger, _target) = match open_targeted_ledger(&config, targeting, &config_path) {
         Ok(lm) => lm,
         Err((code, msg)) => {
             let error_code = if code == EXIT_INTEGRITY_ERROR {
@@ -323,7 +322,7 @@ pub fn cmd_set_complete(
         return EXIT_USAGE_ERROR;
     }
 
-    let (ledger, _mode) = match open_targeted_ledger(&config, targeting, &config_path) {
+    let (ledger, target) = match open_targeted_ledger(&config, targeting, &config_path) {
         Ok(lm) => lm,
         Err((code, msg)) => {
             eprintln!("error: {}", msg);
@@ -373,12 +372,7 @@ pub fn cmd_set_complete(
             // Trigger on_event renders BEFORE printing, so we have render_count
             let mut render_count = 0usize;
             if !config.renders.is_empty() {
-                let registry_path = registry_path_from_config(&config);
-                if let Ok(engine) = RenderEngine::new(&config, &config_path) {
-                    let mut engine = engine.with_registry(registry_path);
-                    if let Some(ref name) = targeting.ledger_name {
-                        engine = engine.with_active_ledger_name(name.clone());
-                    }
+                if let Ok(engine) = render_engine_for(&config, &config_path, &target) {
                     let render_dir = resolve_data_dir(&config.paths.render_dir);
                     let ledger_seq = machine
                         .ledger()

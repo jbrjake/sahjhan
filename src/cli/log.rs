@@ -32,7 +32,7 @@ pub fn cmd_log_dump(config_dir: &str, targeting: &LedgerTargeting) -> Box<dyn Co
         }
     };
 
-    let (ledger, _mode) = match open_targeted_ledger(&config, targeting, &config_path) {
+    let (ledger, _target) = match open_targeted_ledger(&config, targeting, &config_path) {
         Ok(lm) => lm,
         Err((code, msg)) => {
             let error_code = if code == EXIT_INTEGRITY_ERROR {
@@ -67,7 +67,7 @@ pub fn cmd_log_verify(config_dir: &str, targeting: &LedgerTargeting) -> i32 {
         }
     };
 
-    let (ledger, _mode) = match open_targeted_ledger(&config, targeting, &config_path) {
+    let (ledger, _target) = match open_targeted_ledger(&config, targeting, &config_path) {
         Ok(lm) => lm,
         Err((code, msg)) => {
             eprintln!("{}", msg);
@@ -110,7 +110,7 @@ pub fn cmd_log_tail(
         }
     };
 
-    let (ledger, _mode) = match open_targeted_ledger(&config, targeting, &config_path) {
+    let (ledger, _target) = match open_targeted_ledger(&config, targeting, &config_path) {
         Ok(lm) => lm,
         Err((code, msg)) => {
             let error_code = if code == EXIT_INTEGRITY_ERROR {

@@ -57,7 +57,7 @@ pub fn cmd_authed_event(
         }
     }
 
-    let (ledger, _mode) = match open_targeted_ledger(&config, targeting, &config_path) {
+    let (ledger, target) = match open_targeted_ledger(&config, targeting, &config_path) {
         Ok(lm) => lm,
         Err((code, msg)) => {
             eprintln!("{}", msg);
@@ -103,7 +103,7 @@ pub fn cmd_authed_event(
         &data_dir,
         event_type,
         fields,
-        targeting,
+        &target,
         &crate::provenance::Recorder::AuthedCli,
     )
 }
@@ -120,8 +120,8 @@ pub fn cmd_reseal(config_dir: &str, proof: &str, targeting: &LedgerTargeting) ->
     };
 
     // Open ledger WITHOUT config seal verification (it will fail — that's why we're resealing)
-    let (path, _mode) = match resolve_ledger_from_targeting(&config, targeting) {
-        Ok(pm) => pm,
+    let path = match resolve_ledger_from_targeting(&config, targeting) {
+        Ok(target) => target.path,
         Err((code, msg)) => {
             eprintln!("{}", msg);
             return code;

@@ -6,12 +6,10 @@
 // - [cmd-render] cmd_render() — regenerate all markdown views, under the manifest lock
 // - [cmd-render-dump-context] cmd_render_dump_context() — dump template render context as JSON
 
-use crate::render::engine::RenderEngine;
-
 use super::commands::{
-    load_config, load_manifest, lock_manifest, open_targeted_ledger, resolve_config_dir,
-    resolve_data_dir, save_manifest, LedgerTargeting, EXIT_CONFIG_ERROR, EXIT_INTEGRITY_ERROR,
-    EXIT_SUCCESS,
+    load_config, load_manifest, lock_manifest, open_targeted_ledger, render_engine_for,
+    resolve_config_dir, resolve_data_dir, save_manifest, LedgerTargeting, EXIT_CONFIG_ERROR,
+    EXIT_INTEGRITY_ERROR, EXIT_SUCCESS,
 };
 
 // ---------------------------------------------------------------------------
@@ -44,7 +42,7 @@ pub fn cmd_render(config_dir: &str, targeting: &LedgerTargeting) -> i32 {
             return code;
         }
     };
-    let (ledger, _mode) = match open_targeted_ledger(&config, targeting, &config_path) {
+    let (ledger, target) = match open_targeted_ledger(&config, targeting, &config_path) {
         Ok(lm) => lm,
         Err((code, msg)) => {
             eprintln!("{}", msg);
@@ -59,15 +57,8 @@ pub fn cmd_render(config_dir: &str, targeting: &LedgerTargeting) -> i32 {
         }
     };
 
-    let registry_path = super::commands::registry_path_from_config(&config);
-    let engine = match RenderEngine::new(&config, &config_path) {
-        Ok(e) => {
-            let mut engine = e.with_registry(registry_path);
-            if let Some(ref name) = targeting.ledger_name {
-                engine = engine.with_active_ledger_name(name.clone());
-            }
-            engine
-        }
+    let engine = match render_engine_for(&config, &config_path, &target) {
+        Ok(e) => e,
         Err(e) => {
             eprintln!("Cannot create render engine: {}", e);
             return EXIT_CONFIG_ERROR;
@@ -108,7 +99,7 @@ pub fn cmd_render_dump_context(config_dir: &str, targeting: &LedgerTargeting) ->
         }
     };
 
-    let (ledger, _mode) = match open_targeted_ledger(&config, targeting, &config_path) {
+    let (ledger, target) = match open_targeted_ledger(&config, targeting, &config_path) {
         Ok(lm) => lm,
         Err((code, msg)) => {
             eprintln!("{}", msg);
@@ -116,15 +107,8 @@ pub fn cmd_render_dump_context(config_dir: &str, targeting: &LedgerTargeting) ->
         }
     };
 
-    let registry_path = super::commands::registry_path_from_config(&config);
-    let engine = match RenderEngine::new(&config, &config_path) {
-        Ok(e) => {
-            let mut engine = e.with_registry(registry_path);
-            if let Some(ref name) = targeting.ledger_name {
-                engine = engine.with_active_ledger_name(name.clone());
-            }
-            engine
-        }
+    let engine = match render_engine_for(&config, &config_path, &target) {
+        Ok(e) => e,
         Err(e) => {
             eprintln!("Cannot create render engine: {}", e);
             return EXIT_CONFIG_ERROR;

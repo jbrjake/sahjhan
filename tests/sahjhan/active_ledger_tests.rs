@@ -548,6 +548,57 @@ fn test_status_text_shows_ledger_source() {
     );
 }
 
+#[test]
+fn test_status_names_the_ledger_it_opened_when_both_flags_are_given() {
+    // `--ledger-path` wins the resolution; the status line must say so rather
+    // than naming the `--ledger` entry it never opened.
+    let dir = setup_initialized_dir();
+    create_named_ledger(dir.path(), "run-1");
+
+    let output = Command::cargo_bin("sahjhan")
+        .unwrap()
+        .args([
+            "--config-dir",
+            "enforcement",
+            "--ledger",
+            "run-1",
+            "--ledger-path",
+            "output/.sahjhan/ledger.jsonl",
+            "status",
+        ])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("Ledger: output/.sahjhan/ledger.jsonl (explicit --ledger-path flag)"),
+        "stdout was: {}",
+        stdout
+    );
+}
+
+#[test]
+fn test_status_names_the_registry_default_by_its_own_name() {
+    // A registry with no `default` entry — every ledger made with `ledger
+    // create` — still resolves to its first entry; status names that entry.
+    let dir = setup_run_template_dir();
+    std::fs::remove_file(dir.path().join("output/.sahjhan/ledgers.toml")).unwrap();
+    sahjhan(dir.path(), &["ledger", "create", "--from", "run", "7"]);
+
+    let output = Command::cargo_bin("sahjhan")
+        .unwrap()
+        .args(["--config-dir", "enforcement", "status"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("Ledger: run-7 (no active-ledger marker)"),
+        "stdout was: {}",
+        stdout
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Events land in active ledger
 // ---------------------------------------------------------------------------
@@ -715,4 +766,224 @@ fn test_checkpoint_no_name_no_active_ledger_fails() {
         .stderr(predicate::str::contains(
             "no --name provided and no active ledger set",
         ));
+}
+
+// ---------------------------------------------------------------------------
+// Renders see the ledger the marker resolved (holtz#ho-whmfx2g)
+//
+// A run ledger is created from a template and activated, and every later
+// command reaches it through the marker — no `--ledger`. That is holtz's whole
+// flow. Each render path must then know which registry entry it rendered from,
+// so `template_instance_id` and `template_name` reach the template.
+// ---------------------------------------------------------------------------
+
+const RUN_TEMPLATE: &str = "Run: {{ template_instance_id | default(value=\"?\") }}\n\
+                            Template: {{ template_name | default(value=\"?\") }}\n";
+
+/// A project whose run ledgers come from `[ledgers.run]`, with one
+/// `on_transition` render and one `on_event` render, both printing the run.
+fn setup_run_template_dir() -> tempfile::TempDir {
+    let dir = tempdir().unwrap();
+    let config_dir = dir.path().join("enforcement");
+    std::fs::create_dir_all(config_dir.join("templates")).unwrap();
+    std::fs::write(
+        config_dir.join("protocol.toml"),
+        r#"
+[protocol]
+name = "runs"
+version = "1.0.0"
+description = "Run ledgers from a template"
+
+[paths]
+managed = ["output"]
+data_dir = "output/.sahjhan"
+render_dir = "output"
+
+[ledgers.run]
+description = "Per-run ledger"
+path_template = "output/runs/{template.instance_id}/ledger.jsonl"
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        config_dir.join("states.toml"),
+        r#"
+[states.idle]
+label = "Idle"
+initial = true
+
+[states.running]
+label = "Running"
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        config_dir.join("transitions.toml"),
+        r#"
+[[transitions]]
+from = "idle"
+to = "running"
+command = "run_start"
+gates = []
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        config_dir.join("events.toml"),
+        r#"
+[events.finding]
+description = "A finding"
+fields = [{ name = "id", type = "string" }]
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        config_dir.join("renders.toml"),
+        r#"
+[[renders]]
+target = "STATUS.md"
+template = "templates/status.md.tera"
+trigger = "on_transition"
+
+[[renders]]
+target = "FINDINGS.md"
+template = "templates/findings.md.tera"
+trigger = "on_event"
+event_types = ["finding"]
+"#,
+    )
+    .unwrap();
+    for name in ["status.md.tera", "findings.md.tera"] {
+        std::fs::write(config_dir.join("templates").join(name), RUN_TEMPLATE).unwrap();
+    }
+    std::fs::create_dir_all(dir.path().join("output")).unwrap();
+
+    sahjhan(dir.path(), &["init"]);
+    dir
+}
+
+/// Run sahjhan in `dir` against `enforcement/`, asserting success.
+fn sahjhan(dir: &std::path::Path, args: &[&str]) {
+    Command::cargo_bin("sahjhan")
+        .unwrap()
+        .args(["--config-dir", "enforcement"])
+        .args(args)
+        .current_dir(dir)
+        .assert()
+        .success();
+}
+
+fn rendered(dir: &std::path::Path, target: &str) -> String {
+    std::fs::read_to_string(dir.join("output").join(target)).unwrap()
+}
+
+#[test]
+fn on_transition_render_names_the_ledger_the_marker_resolved() {
+    let dir = setup_run_template_dir();
+    sahjhan(
+        dir.path(),
+        &["ledger", "create", "--from", "run", "1", "--activate"],
+    );
+
+    sahjhan(dir.path(), &["transition", "run_start"]);
+
+    assert_eq!(rendered(dir.path(), "STATUS.md"), "Run: 1\nTemplate: run\n");
+}
+
+#[test]
+fn on_event_render_names_the_ledger_the_marker_resolved() {
+    let dir = setup_run_template_dir();
+    sahjhan(
+        dir.path(),
+        &["ledger", "create", "--from", "run", "1", "--activate"],
+    );
+
+    sahjhan(dir.path(), &["event", "finding", "--field", "id=F1"]);
+
+    assert_eq!(
+        rendered(dir.path(), "FINDINGS.md"),
+        "Run: 1\nTemplate: run\n"
+    );
+}
+
+#[test]
+fn sahjhan_render_names_the_ledger_the_marker_resolved() {
+    let dir = setup_run_template_dir();
+    sahjhan(
+        dir.path(),
+        &["ledger", "create", "--from", "run", "1", "--activate"],
+    );
+    sahjhan(dir.path(), &["event", "finding", "--field", "id=F1"]);
+    std::fs::remove_file(dir.path().join("output/FINDINGS.md")).unwrap();
+
+    sahjhan(dir.path(), &["render"]);
+
+    assert_eq!(
+        rendered(dir.path(), "FINDINGS.md"),
+        "Run: 1\nTemplate: run\n"
+    );
+    assert_eq!(rendered(dir.path(), "STATUS.md"), "Run: 1\nTemplate: run\n");
+}
+
+#[test]
+fn dump_context_names_the_ledger_the_marker_resolved() {
+    let dir = setup_run_template_dir();
+    sahjhan(
+        dir.path(),
+        &["ledger", "create", "--from", "run", "1", "--activate"],
+    );
+
+    let output = Command::cargo_bin("sahjhan")
+        .unwrap()
+        .args(["--config-dir", "enforcement", "render", "--dump-context"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let ctx: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+
+    assert_eq!(ctx["template_instance_id"], "1");
+    assert_eq!(ctx["template_name"], "run");
+}
+
+#[test]
+fn the_flag_and_the_marker_name_the_same_run() {
+    // The flag was the one path that worked; it must keep working, and a
+    // second run activated over the first must be the one the render names.
+    let dir = setup_run_template_dir();
+    sahjhan(
+        dir.path(),
+        &["ledger", "create", "--from", "run", "1", "--activate"],
+    );
+    sahjhan(
+        dir.path(),
+        &["ledger", "create", "--from", "run", "2", "--activate"],
+    );
+
+    sahjhan(dir.path(), &["event", "finding", "--field", "id=F1"]);
+    assert_eq!(
+        rendered(dir.path(), "FINDINGS.md"),
+        "Run: 2\nTemplate: run\n"
+    );
+
+    sahjhan(
+        dir.path(),
+        &["--ledger", "run-1", "event", "finding", "--field", "id=F2"],
+    );
+    assert_eq!(
+        rendered(dir.path(), "FINDINGS.md"),
+        "Run: 1\nTemplate: run\n"
+    );
+}
+
+#[test]
+fn a_ledger_no_template_made_renders_without_a_run() {
+    // The default ledger came from `init`, not from `[ledgers.run]`: there is
+    // no instance to name, and the render must not borrow one.
+    let dir = setup_run_template_dir();
+    sahjhan(dir.path(), &["ledger", "create", "--from", "run", "1"]);
+
+    sahjhan(dir.path(), &["event", "finding", "--field", "id=F1"]);
+
+    assert_eq!(rendered(dir.path(), "FINDINGS.md"), "Run: ?\nTemplate: ?\n");
 }

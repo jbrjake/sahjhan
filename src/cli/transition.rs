@@ -16,14 +16,14 @@ use std::collections::HashMap;
 use crate::config::events::EventConfig;
 use crate::gates::evaluator::{evaluate_gates, GateContext};
 use crate::manifest::lock::ManifestLock;
-use crate::render::engine::RenderEngine;
 use crate::state::machine::StateMachine;
 
 use super::commands::{
     build_state_params, guard_event_only, load_config, load_manifest, lock_manifest,
-    open_targeted_ledger, resolve_config_dir, resolve_data_dir, resolve_project_root,
-    save_manifest, track_ledger_in_manifest, write_status_cache, LedgerTargeting, EXIT_GATE_FAILED,
-    EXIT_INTEGRITY_ERROR, EXIT_SUCCESS, EXIT_USAGE_ERROR,
+    open_targeted_ledger, render_engine_for, resolve_config_dir, resolve_data_dir,
+    resolve_project_root, save_manifest, track_ledger_in_manifest, write_status_cache,
+    LedgerTargeting, ResolvedLedger, EXIT_GATE_FAILED, EXIT_INTEGRITY_ERROR, EXIT_SUCCESS,
+    EXIT_USAGE_ERROR,
 };
 use super::output::{CandidateData, CommandOutput, CommandResult, GateCheckData, GateResultData};
 
@@ -48,7 +48,7 @@ use super::output::{CandidateData, CommandOutput, CommandResult, GateCheckData, 
 pub(super) fn render_after_transitions(
     config: &crate::config::ProtocolConfig,
     config_path: &std::path::Path,
-    targeting: &LedgerTargeting,
+    target: &ResolvedLedger,
     ledger: &crate::ledger::chain::Ledger,
     manifest: &mut crate::manifest::tracker::Manifest,
     lock: &ManifestLock,
@@ -57,14 +57,9 @@ pub(super) fn render_after_transitions(
     if config.renders.is_empty() {
         return 0;
     }
-    let registry_path = super::commands::registry_path_from_config(config);
-    let Ok(engine) = RenderEngine::new(config, config_path) else {
+    let Ok(engine) = render_engine_for(config, config_path, target) else {
         return 0;
     };
-    let mut engine = engine.with_registry(registry_path);
-    if let Some(ref name) = targeting.ledger_name {
-        engine = engine.with_active_ledger_name(name.clone());
-    }
     let render_dir = resolve_data_dir(&config.paths.render_dir);
     let ledger_seq = ledger.entries().last().map(|e| e.seq).unwrap_or(0);
 
@@ -116,7 +111,7 @@ pub fn cmd_transition(
         }
     };
 
-    let (ledger, mode) = match open_targeted_ledger(&config, targeting, &config_path) {
+    let (ledger, target) = match open_targeted_ledger(&config, targeting, &config_path) {
         Ok(lm) => lm,
         Err((code, msg)) => {
             eprintln!("{}", msg);
@@ -125,7 +120,7 @@ pub fn cmd_transition(
     };
 
     // Guard: event-only ledgers cannot transition
-    if let Err((code, msg)) = guard_event_only(&mode, "execute a transition") {
+    if let Err((code, msg)) = guard_event_only(&target.mode, "execute a transition") {
         eprintln!("{}", msg);
         return code;
     }
@@ -173,7 +168,7 @@ pub fn cmd_transition(
     let render_count = render_after_transitions(
         &config,
         &config_path,
-        targeting,
+        &target,
         machine.ledger(),
         &mut manifest,
         &lock,
@@ -269,7 +264,7 @@ pub fn cmd_gate_check(
         }
     };
 
-    let (ledger, mode) = match open_targeted_ledger(&config, targeting, &config_path) {
+    let (ledger, target) = match open_targeted_ledger(&config, targeting, &config_path) {
         Ok(lm) => lm,
         Err((code, msg)) => {
             let error_code = if code == EXIT_INTEGRITY_ERROR {
@@ -287,7 +282,7 @@ pub fn cmd_gate_check(
     };
 
     // Guard: event-only ledgers cannot check gates
-    if let Err((code, msg)) = guard_event_only(&mode, "check gates") {
+    if let Err((code, msg)) = guard_event_only(&target.mode, "check gates") {
         return Box::new(CommandResult::<GateCheckData>::err(
             "gate_check",
             code,
@@ -438,7 +433,9 @@ pub fn cmd_gate_check(
 ///
 /// Used by `cmd_event`, `cmd_authed_event`, and the daemon's `record_event`
 /// after their respective validations. `recorder` names which of those this
-/// call is; it reaches the ledger entry's `recorded_by` (#50).
+/// call is; it reaches the ledger entry's `recorded_by` (#50). `target` is the
+/// resolution that opened `machine`'s ledger, so the renders name the ledger
+/// the event landed in (holtz#ho-whmfx2g).
 ///
 /// The manifest is loaded here, under the lock, and the lock is held through
 /// the append, the seal, and every render the event triggers — so no verify
@@ -452,7 +449,7 @@ pub fn record_and_render(
     data_dir: &std::path::Path,
     event_type: &str,
     fields: HashMap<String, String>,
-    targeting: &LedgerTargeting,
+    target: &ResolvedLedger,
     recorder: &crate::provenance::Recorder,
 ) -> i32 {
     let lock = match lock_manifest(data_dir) {
@@ -485,12 +482,7 @@ pub fn record_and_render(
             let mut render_count = 0usize;
 
             if !config.renders.is_empty() {
-                let registry_path = super::commands::registry_path_from_config(config);
-                if let Ok(engine) = RenderEngine::new(config, config_path) {
-                    let mut engine = engine.with_registry(registry_path);
-                    if let Some(ref name) = targeting.ledger_name {
-                        engine = engine.with_active_ledger_name(name.clone());
-                    }
+                if let Ok(engine) = render_engine_for(config, config_path, target) {
                     let render_dir = resolve_data_dir(&config.paths.render_dir);
                     let ledger_seq = machine
                         .ledger()
@@ -610,7 +602,7 @@ pub fn cmd_event(
         }
     };
 
-    let (ledger, _mode) = match open_targeted_ledger(&config, targeting, &config_path) {
+    let (ledger, target) = match open_targeted_ledger(&config, targeting, &config_path) {
         Ok(lm) => lm,
         Err((code, msg)) => {
             eprintln!("{}", msg);
@@ -661,7 +653,7 @@ pub fn cmd_event(
         &data_dir,
         event_type,
         fields,
-        targeting,
+        &target,
         &crate::provenance::Recorder::AgentCli,
     )
 }

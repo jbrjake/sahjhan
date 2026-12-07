@@ -331,7 +331,7 @@ current directory. Reach for this module before writing
 | Render engine | `render/engine.rs` | `RenderEngine` | Tera-based markdown generation |
 | where_eq filter | `render/engine.rs` | `filter_where_eq` | Tera filter: keep array items where attribute == value (dot-notation supported) |
 | unique_by filter | `render/engine.rs` | `filter_unique_by` | Tera filter: deduplicate array by field, keeping last occurrence (dot-notation supported) |
-| Active ledger name | `render/engine.rs` | `with_active_ledger_name` | Set active ledger for template resolution |
+| Active ledger name | `render/engine.rs` | `with_active_ledger_name` | The registry name of the ledger the command resolved — the flag's, the marker's or the default's. Only `cli/commands.rs` `[render-engine-for]` sets it |
 | Resolve render ledger | `render/engine.rs` | `resolve_render_ledger` | Dispatch to by-name or by-template resolution |
 | Resolve by name | `render/engine.rs` | `resolve_ledger_by_name` | Literal registry lookup |
 | Resolve by template | `render/engine.rs` | `resolve_ledger_by_template` | Template metadata lookup (active first, then most recent) |
@@ -435,6 +435,8 @@ current directory. Reach for this module before writing
 | Gate failure line | `cli/output.rs` | `[gate-failure-line]` | `<type>: <reason> — <intent>` for a blocked gate; the intent stays on the headline so a command gate's attached output tail follows it rather than swallowing it. Used by `transition`, `batch`, `status`, `gate check` |
 | Shared helpers | `cli/commands.rs` | (see file index) | Exit codes, ledger targeting, config loading, active-ledger marker, `[compute-registry-path]`, `[status-cache-path]`, `[write-status-cache]`, `[seal-refusal]` (a config off its seal: the refusal both ledger openers and `ledger checkpoint` return, naming `reseal` or restoring the files — `init` and `reset` both refuse there) |
 | Path anchoring | `cli/commands.rs` | `[resolve-data-dir]`, `[resolve-project-root]` | Resolve `data_dir` and the project root; both delegate to `paths.rs` so they cannot drift |
+| Ledger resolution | `cli/commands.rs` | `[resolve-ledger]`, `[resolved-ledger]`, `[ledger-source]`, `[open-targeted]` | The targeted ledger, once: `ResolvedLedger` carries its path, mode, registry name and the rule that picked it (`LedgerSource`). `open_targeted_ledger` returns it beside the `Ledger`; `status` and every render read it rather than the flags. See Flow: Ledger Resolution Order |
+| Render engine | `cli/commands.rs` | `[render-engine-for]` | The render engine for a `ResolvedLedger` — registry wired in, the entry's name set — so `template_instance_id` reaches the templates however the ledger was picked (holtz#ho-whmfx2g). Every render site builds its engine here |
 | Manifest under lock | `cli/commands.rs` | `[lock-manifest]`, `[lock-manifest-shared]`, `[load-manifest]`, `[save-manifest]` | Take the exclusive (writer) or shared (reader) lock; load the manifest of the dir a held lock names; save it, which only an exclusive holder can. See Flow: Manifest Seal |
 | Lint | `cli/lint.rs` | `[cmd-lint]` | Static integrity analysis; `--only <CHECK>`, `--strict`; exit 3 on errors |
 | Init/validate/reset | `cli/init.rs` | `[cmd-init]`, `init_refusal`, `init_locked`, `[cmd-validate]`, `[cmd-reset]` | Lifecycle commands; init writes status-cache.json; reset requires HMAC proof via daemon (#26). `init_refusal` runs before any write and again under the lock; `init_locked` is a run's writes and their rollback, shared by init and by reset, which holds one lock across archiving the old run and starting the new |
@@ -956,18 +958,30 @@ or emit that never mentioned one both land at the project root (#46, #48).
 
 ### Flow: Ledger Resolution Order
 
-How `--ledger` / active-ledger marker / default are resolved:
+How `--ledger` / active-ledger marker / default are resolved, and where the
+answer goes:
 
 ```
-cli/commands.rs [resolve-ledger]
-  1. --ledger-path <path>         ← explicit file path, highest priority
+cli/commands.rs [resolve-ledger]           → ResolvedLedger { path, mode, name, source }
+  1. --ledger-path <path>         ← explicit file path, highest priority; no name
   2. --ledger <name>              ← named ledger from registry
   3. active-ledger marker         ← {data_dir}/active-ledger file; warn if unregistered
-  4. registry default ("default") ← fallback; else data_dir/ledger.jsonl
+  4. registry's first entry       ← `init` registers "default" first; else data_dir/ledger.jsonl, no name
 
-cli/commands.rs [determine-ledger-source]
-  → mirrors resolution order to return (name, source_label) for status display
+cli/commands.rs [open-targeted]            ← opens it, returns the ResolvedLedger beside the Ledger
+  ├→ cli/commands.rs [render-engine-for]   ← every render site; the entry's name → with_active_ledger_name
+  │    → render/engine.rs [build-context]  ← template_instance_id, template_name from that registry entry
+  └→ cli/status.rs [cmd-status]            ← display_name() + source.label() for the "Ledger:" line
 ```
+
+**One derivation, read everywhere.** Each render site used to name the ledger
+from `--ledger` alone, so a ledger the marker picked rendered with no
+`template_instance_id` — holtz, which never passes the flag, printed `Run: ?`
+all run (holtz#ho-whmfx2g). `status` had a second walk of the order of its own,
+which checked `--ledger` before `--ledger-path` and called the registry's first
+entry `default` whatever its name. Now the resolution that opened the ledger is
+the only thing that names it: `record_and_render` and
+`render_after_transitions` take the `ResolvedLedger`, not the flags.
 
 ### Flow: Config Integrity Verification
 
@@ -1079,8 +1093,8 @@ environment; drive the built binary with `.current_dir()` / `.env()`.
 | `tests/sahjhan/daemon_signing_tests.rs` | E2E daemon signing (deterministic proofs, sign-without-daemon), lifecycle (socket/PID creation, stop cleanup, status, preload rejection, idle timeout shutdown, `SAHJHAN_DAEMON_SOCKET` relocation, silent-client wedge recovery), reset auth (#26), auth reason codes (#26), direct-peer auth (trusted script on the socket authenticates; CLI-mediated connection denied even with a trusted ancestor; empty manifest denies everyone) |
 | `tests/sahjhan/daemon_vault_e2e_tests.rs` | E2E vault via CLI: store+read, list, delete, read-nonexistent (all require live daemon) |
 | `tests/sahjhan/daemon_enforcement_tests.rs` | Enforcement state ops: write/read round-trip, update merge, not_found, reserved namespace, vault_list filtering, status enforcement_active, validation (#27); per-actor merge — siblings surviving the interleaving from the report, `null` deleting an entry, `enforcement_update` still replacing wholesale — and compare-and-set: a stale `expect_version` refused with the current one attached and nothing changed, the retry succeeding, and a ledger transition not invalidating a token (#49). All `#[ignore]`, need a live daemon; the merge rules and the version token themselves are unit-tested in `daemon/enforcement.rs` |
-| `tests/sahjhan/active_ledger_tests.rs` | Active-ledger marker: activate/deactivate, create --activate, resolution priority, stale marker fallback, reset clears marker, status display, events land in active ledger |
-| `tests/sahjhan/daemon_record_event_tests.rs` | E2E `record_event` op: authenticated ledger append lands event in ledger (read-back), rejects undeclared event type, field pattern violation, and missing required field; provenance — `daemon:unverified` with no manifest, a real trusted courier script on the socket recording `hook:hooks/theoretical_courier.py`, and a peer sending its own `recorded_by` field reaching only `fields`, never the entry (#50). All `#[ignore]`, need live daemon |
+| `tests/sahjhan/active_ledger_tests.rs` | Active-ledger marker: activate/deactivate, create --activate, resolution priority, stale marker fallback, reset clears marker, status display, events land in active ledger; status naming the ledger it opened — the `--ledger-path` one when both flags are given, the registry's first entry by its own name; renders of a run ledger reached through the marker — `on_event`, `on_transition`, `sahjhan render` and `--dump-context` all carrying `template_instance_id` and `template_name`, a second activated run renamed over the first, `--ledger` still naming its own, a ledger no template made rendering without one (holtz#ho-whmfx2g) |
+| `tests/sahjhan/daemon_record_event_tests.rs` | E2E `record_event` op: authenticated ledger append lands event in ledger (read-back), rejects undeclared event type, field pattern violation, and missing required field; provenance — `daemon:unverified` with no manifest, a real trusted courier script on the socket recording `hook:hooks/theoretical_courier.py`, and a peer sending its own `recorded_by` field reaching only `fields`, never the entry (#50); an `on_event` render naming the run the marker resolved, since the daemon takes no flags (holtz#ho-whmfx2g). All `#[ignore]`, need live daemon |
 | `tests/sahjhan/daemon_fuse_tests.rs` | E2E sandbox fuse: armed daemon follows the settings lifecycle (refuse → serve → refuse against one process), rejects weakened settings and in-project sockets, unarmed daemon unaffected (all `#[ignore]`, need live daemon; fuse check logic itself is unit-tested in `daemon/fuse.rs`) |
 | `tests/sahjhan/batch_tests.rs` | `sahjhan batch`: one transition per item a named query returns, both steps in one command stopping at a budget gate without failing, the command that defers writing the view, a multi-word alias reaching the batch, a selector naming no step and an unknown flag refused, no selector running every step; `validate` refusing a step naming an undeclared query or transition |
 | `tests/sahjhan/vault_policy_tests.rs` | Per-key vault access policy (`vault.toml`): the policy predicate (no whitelist permits any state, an empty one none), loading and validation (an unknown state refused); a store and a delete gated by the ledger's state through a real daemon (`#[ignore]`, need live daemon) |

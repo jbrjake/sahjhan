@@ -868,7 +868,7 @@ fn handle_record_event(
         ledger_name: None,
         ledger_path: None,
     };
-    let (ledger, _mode) = match open_targeted_ledger(&config, &targeting, config_dir) {
+    let (ledger, target) = match open_targeted_ledger(&config, &targeting, config_dir) {
         Ok(lm) => lm,
         Err((_, msg)) => return Response::err("ledger_error", &msg),
     };
@@ -890,7 +890,7 @@ fn handle_record_event(
         &data_dir,
         event_type,
         fields,
-        &targeting,
+        &target,
         recorder,
     );
     if code == EXIT_SUCCESS {
@@ -942,7 +942,9 @@ fn derive_ledger_state(config_dir: &Path) -> Option<String> {
         ledger_name: None,
         ledger_path: None,
     };
-    let (path, _mode) = resolve_ledger_from_targeting(&config, &targeting).ok()?;
+    let path = resolve_ledger_from_targeting(&config, &targeting)
+        .ok()?
+        .path;
     let ledger = Ledger::open(&path).ok()?;
     ledger.verify().ok()?;
     Some(derive_current_state(&config, &ledger))

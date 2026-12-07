@@ -142,7 +142,7 @@ pub fn cmd_hook_eval(
     // Includes a config that loads but no longer matches its seal — an edit
     // that still parses must not switch the hooks off either.
     let mut ledger = match open_targeted_ledger(&config, targeting, &config_path) {
-        Ok((l, _mode)) => l,
+        Ok((l, _target)) => l,
         Err((code, msg)) => {
             let error_code = if code == EXIT_INTEGRITY_ERROR {
                 "integrity_error"

@@ -66,8 +66,8 @@ pub fn cmd_query(
         rt.block_on(engine.query_glob(pattern, &effective_sql))
     } else {
         // Resolve ledger path
-        let (ledger_file, _mode) = match resolve_ledger_from_targeting(&config, targeting) {
-            Ok(lm) => lm,
+        let ledger_file = match resolve_ledger_from_targeting(&config, targeting) {
+            Ok(target) => target.path,
             Err((code, msg)) => {
                 eprintln!("{}", msg);
                 return code;

@@ -211,14 +211,14 @@ pub fn cmd_batch(
         }
     };
 
-    let (ledger, mode) = match open_targeted_ledger(&config, targeting, &config_path) {
+    let (ledger, target) = match open_targeted_ledger(&config, targeting, &config_path) {
         Ok(lm) => lm,
         Err((code, msg)) => {
             eprintln!("{}", msg);
             return code;
         }
     };
-    if let Err((code, msg)) = guard_event_only(&mode, "run a batch") {
+    if let Err((code, msg)) = guard_event_only(&target.mode, "run a batch") {
         eprintln!("{}", msg);
         return code;
     }
@@ -355,7 +355,7 @@ pub fn cmd_batch(
     let render_count = super::transition::render_after_transitions(
         &config,
         &config_path,
-        targeting,
+        &target,
         machine.ledger(),
         &mut manifest,
         &lock,

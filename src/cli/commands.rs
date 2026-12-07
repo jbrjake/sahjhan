@@ -18,8 +18,11 @@
 // - [load-manifest] load_manifest() — load the manifest the held lock covers
 // - [save-manifest] save_manifest() — save it, which only an exclusive holder can
 // - [track-ledger] track_ledger_in_manifest() — seal the ledger an append grew, when it is managed
-// - [resolve-ledger] resolve_ledger_from_targeting() — resolve ledger path from flags
-// - [open-targeted] open_targeted_ledger() — open ledger via targeting
+// - [ledger-source] LedgerSource — which rule of the resolution order picked the ledger; `label()` for status
+// - [resolved-ledger] ResolvedLedger — path, mode, registry name and source of the targeted ledger; `display_name()` for status
+// - [resolve-ledger] resolve_ledger_from_targeting() — resolve the targeted ledger from flags, marker, registry; the one derivation
+// - [open-targeted] open_targeted_ledger() — open the targeted ledger, returning its resolution beside it
+// - [render-engine-for] render_engine_for() — the render engine for a resolved ledger, its registry name included; every render site uses it
 // - [registry-path] registry_path_from_config() — registry path from config
 // - [resolve-registry] resolve_registry_path() — resolve registry entry path
 // - [guard-event-only] guard_event_only() — block stateful ops on event-only ledgers
@@ -29,7 +32,6 @@
 // - [read-active-ledger] read_active_ledger() — read active ledger name from marker file
 // - [write-active-ledger] write_active_ledger() — write active ledger name to marker file
 // - [remove-active-ledger] remove_active_ledger() — remove active-ledger marker file
-// - [determine-ledger-source] determine_ledger_source() — determine ledger name and resolution source for display
 // - [status-cache-path] status_cache_path() — canonical status cache file path
 // - [write-status-cache] write_status_cache() — write protocol state cache to data_dir
 
@@ -41,6 +43,7 @@ use crate::ledger::chain::Ledger;
 use crate::ledger::registry::{LedgerMode, LedgerRegistry};
 use crate::manifest::lock::{ManifestGuard, ManifestLock, ManifestReadLock};
 use crate::manifest::tracker::Manifest;
+use crate::render::engine::RenderEngine;
 
 // ---------------------------------------------------------------------------
 // Exit codes (E18)
@@ -256,20 +259,87 @@ pub(crate) fn track_ledger_in_manifest(
 // Ledger resolution (Task 14)
 // ---------------------------------------------------------------------------
 
-// [resolve-ledger]
-/// Resolve a ledger path from targeting flags.
+// [ledger-source]
+/// Which rule of the resolution order picked a command's ledger.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LedgerSource {
+    /// `--ledger-path <file>`
+    LedgerPathFlag,
+    /// `--ledger <name>`
+    LedgerFlag,
+    /// The active-ledger marker in `data_dir`
+    ActiveMarker,
+    /// The registry's first entry (the one `init` registers as `default`)
+    RegistryDefault,
+    /// `data_dir/ledger.jsonl`, with no registry to name it
+    DataDirDefault,
+}
+
+impl LedgerSource {
+    /// How `status` describes the rule.
+    pub fn label(self) -> &'static str {
+        match self {
+            LedgerSource::LedgerPathFlag => "explicit --ledger-path flag",
+            LedgerSource::LedgerFlag => "explicit --ledger flag",
+            LedgerSource::ActiveMarker => "active-ledger marker",
+            LedgerSource::RegistryDefault | LedgerSource::DataDirDefault => {
+                "no active-ledger marker"
+            }
+        }
+    }
+}
+
+// [resolved-ledger]
+/// The ledger a command's targeting resolved to, and what it goes by.
 ///
-/// 1. If --ledger-path given, use that file directly.
-/// 2. If --ledger given, resolve from registry.
-/// 3. If neither, try registry first entry; else fall back to config data_dir/ledger.jsonl.
+/// Only `[resolve-ledger]` builds one, so everything that has to name the
+/// targeted ledger — a render's `template_instance_id`, `status`'s ledger
+/// line — reads the resolution that opened it rather than re-deriving it from
+/// the flags. A render that read `--ledger` alone never learned which ledger
+/// the active-ledger marker had picked (holtz#ho-whmfx2g).
+#[derive(Clone, Debug)]
+pub struct ResolvedLedger {
+    pub path: PathBuf,
+    pub mode: Option<LedgerMode>,
+    /// The registry entry's name, when a registry entry picked the ledger:
+    /// `--ledger`, the marker, or the registry's default. `None` for
+    /// `--ledger-path` and for a bare `data_dir/ledger.jsonl`.
+    pub name: Option<String>,
+    pub source: LedgerSource,
+}
+
+impl ResolvedLedger {
+    /// The name `status` shows: the registry name, else the path the flag
+    /// gave, else `default`.
+    pub fn display_name(&self) -> String {
+        match (&self.name, self.source) {
+            (Some(name), _) => name.clone(),
+            (None, LedgerSource::LedgerPathFlag) => self.path.display().to_string(),
+            (None, _) => "default".to_string(),
+        }
+    }
+}
+
+// [resolve-ledger]
+/// Resolve the ledger a command targets, in this order:
+///
+/// 1. `--ledger-path <file>`, used directly.
+/// 2. `--ledger <name>`, from the registry; an unknown name is an error.
+/// 3. The active-ledger marker, when it names a registered ledger. One that
+///    does not is warned about and skipped.
+/// 4. The registry's first entry; else `data_dir/ledger.jsonl`.
 pub(crate) fn resolve_ledger_from_targeting(
     config: &ProtocolConfig,
     targeting: &LedgerTargeting,
-) -> Result<(PathBuf, Option<LedgerMode>), (i32, String)> {
+) -> Result<ResolvedLedger, (i32, String)> {
     // 1. Direct path
     if let Some(ref lp) = targeting.ledger_path {
-        let p = PathBuf::from(lp);
-        return Ok((p, None));
+        return Ok(ResolvedLedger {
+            path: PathBuf::from(lp),
+            mode: None,
+            name: None,
+            source: LedgerSource::LedgerPathFlag,
+        });
     }
 
     // 2. Named ledger from registry
@@ -287,8 +357,12 @@ pub(crate) fn resolve_ledger_from_targeting(
                 format!("Ledger resolution failed: {}", e),
             )
         })?;
-        let resolved = resolve_registry_path(&entry.path, config);
-        return Ok((resolved, Some(entry.mode.clone())));
+        return Ok(ResolvedLedger {
+            path: resolve_registry_path(&entry.path, config),
+            mode: Some(entry.mode.clone()),
+            name: Some(entry.name.clone()),
+            source: LedgerSource::LedgerFlag,
+        });
     }
 
     // 3. Active-ledger marker
@@ -297,8 +371,12 @@ pub(crate) fn resolve_ledger_from_targeting(
         let reg_path = registry_path_from_config(config);
         if let Ok(registry) = LedgerRegistry::new(&reg_path) {
             if let Ok(entry) = registry.resolve(Some(&active_name)) {
-                let resolved = resolve_registry_path(&entry.path, config);
-                return Ok((resolved, Some(entry.mode.clone())));
+                return Ok(ResolvedLedger {
+                    path: resolve_registry_path(&entry.path, config),
+                    mode: Some(entry.mode.clone()),
+                    name: Some(entry.name.clone()),
+                    source: LedgerSource::ActiveMarker,
+                });
             }
         }
         // Marker names an unregistered ledger — warn and fall through to default
@@ -313,30 +391,59 @@ pub(crate) fn resolve_ledger_from_targeting(
     if reg_path.exists() {
         if let Ok(registry) = LedgerRegistry::new(&reg_path) {
             if let Ok(entry) = registry.resolve(None) {
-                let resolved = resolve_registry_path(&entry.path, config);
-                return Ok((resolved, Some(entry.mode.clone())));
+                return Ok(ResolvedLedger {
+                    path: resolve_registry_path(&entry.path, config),
+                    mode: Some(entry.mode.clone()),
+                    name: Some(entry.name.clone()),
+                    source: LedgerSource::RegistryDefault,
+                });
             }
         }
     }
 
     // Fall back to default ledger path
-    Ok((ledger_path(&data_dir), None))
+    Ok(ResolvedLedger {
+        path: ledger_path(&data_dir),
+        mode: None,
+        name: None,
+        source: LedgerSource::DataDirDefault,
+    })
 }
 
 // [open-targeted]
-/// Open a ledger using targeting flags.
+/// Open the ledger a command targets, refusing one whose config is off its
+/// seal. Returns the resolution alongside it, for whatever has to name it.
 pub(crate) fn open_targeted_ledger(
     config: &ProtocolConfig,
     targeting: &LedgerTargeting,
     config_dir: &Path,
-) -> Result<(Ledger, Option<LedgerMode>), (i32, String)> {
-    let (path, mode) = resolve_ledger_from_targeting(config, targeting)?;
-    let ledger = Ledger::open(&path)
+) -> Result<(Ledger, ResolvedLedger), (i32, String)> {
+    let target = resolve_ledger_from_targeting(config, targeting)?;
+    let ledger = Ledger::open(&target.path)
         .map_err(|e| (EXIT_INTEGRITY_ERROR, format!("Cannot open ledger: {}", e)))?;
     ledger
         .verify_config_seal(config_dir)
         .map_err(seal_refusal)?;
-    Ok((ledger, mode))
+    Ok((ledger, target))
+}
+
+// [render-engine-for]
+/// The render engine for the ledger `target` resolved to: the registry wired
+/// in, and the entry's name, so `template_instance_id` and `template_name`
+/// reach the templates whichever rule picked the ledger. Every render site
+/// builds its engine here, so none can name the ledger from the flags alone
+/// (holtz#ho-whmfx2g).
+pub(crate) fn render_engine_for(
+    config: &ProtocolConfig,
+    config_dir: &Path,
+    target: &ResolvedLedger,
+) -> Result<RenderEngine, String> {
+    let mut engine =
+        RenderEngine::new(config, config_dir)?.with_registry(registry_path_from_config(config));
+    if let Some(ref name) = target.name {
+        engine = engine.with_active_ledger_name(name.clone());
+    }
+    Ok(engine)
 }
 
 // [registry-path]
@@ -496,33 +603,6 @@ pub(crate) fn write_active_ledger(data_dir: &Path, name: &str) -> Result<(), Str
 pub(crate) fn remove_active_ledger(data_dir: &Path) -> bool {
     let path = active_ledger_path(data_dir);
     std::fs::remove_file(&path).is_ok()
-}
-
-// [determine-ledger-source]
-/// Determine the resolved ledger name and source label for display.
-///
-/// Returns (ledger_name, source_description) mirroring the resolution order
-/// in `resolve_ledger_from_targeting`.
-pub(crate) fn determine_ledger_source(
-    targeting: &LedgerTargeting,
-    config: &ProtocolConfig,
-) -> (String, String) {
-    if let Some(ref name) = targeting.ledger_name {
-        return (name.clone(), "explicit --ledger flag".to_string());
-    }
-    if let Some(ref path) = targeting.ledger_path {
-        return (path.clone(), "explicit --ledger-path flag".to_string());
-    }
-    let data_dir = resolve_data_dir(&config.paths.data_dir);
-    if let Some(active_name) = read_active_ledger(&data_dir) {
-        let reg_path = registry_path_from_config(config);
-        if let Ok(registry) = LedgerRegistry::new(&reg_path) {
-            if registry.resolve(Some(&active_name)).is_ok() {
-                return (active_name, "active-ledger marker".to_string());
-            }
-        }
-    }
-    ("default".to_string(), "no active-ledger marker".to_string())
 }
 
 // [status-cache-path]

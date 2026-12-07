@@ -1049,6 +1049,47 @@ ledger_template = "run"
 }
 
 #[test]
+fn ledger_create_from_a_subdirectory_lands_the_run_in_the_project() {
+    // `path_template` is config, so it resolves against the project root —
+    // an agent that has `cd`ed must not grow a second `output/` where it
+    // stands. `--path` is typed, so it stays where the user typed it.
+    let dir = setup_run_template_dir();
+    let sub = dir.path().join("src/deep");
+    std::fs::create_dir_all(&sub).unwrap();
+    let from_sub = |args: &[&str]| {
+        Command::cargo_bin("sahjhan")
+            .unwrap()
+            .args(["--config-dir", "../../enforcement"])
+            .args(args)
+            .current_dir(&sub)
+            .assert()
+            .success();
+    };
+
+    from_sub(&["ledger", "create", "--from", "run", "3"]);
+    from_sub(&["ledger", "create", "--name", "side", "--path", "side.jsonl"]);
+
+    assert!(dir.path().join("output/runs/3/ledger.jsonl").exists());
+    assert!(
+        !sub.join("output").exists(),
+        "a second output/ grew in the cwd"
+    );
+    assert!(sub.join("side.jsonl").exists());
+    let registry =
+        std::fs::read_to_string(dir.path().join("output/.sahjhan/ledgers.toml")).unwrap();
+    let run_3 = registry
+        .lines()
+        .skip_while(|l| !l.contains("\"run-3\""))
+        .find(|l| l.starts_with("path = "))
+        .unwrap();
+    assert!(
+        run_3.ends_with("/output/runs/3/ledger.jsonl\"") && !run_3.contains("src/deep"),
+        "{}",
+        run_3
+    );
+}
+
+#[test]
 fn a_ledger_no_template_made_renders_without_a_run() {
     // The default ledger came from `init`, not from `[ledgers.run]`: there is
     // no instance to name, and the render must not borrow one.

@@ -21,8 +21,9 @@ use crate::ledger::registry::{LedgerMode, LedgerRegistry};
 use super::commands::{
     compute_registry_path, ledger_path, load_config, load_manifest, lock_manifest,
     read_active_ledger, registry_path_from_config, remove_active_ledger, resolve_config_dir,
-    resolve_data_dir, resolve_registry_path, save_manifest, seal_refusal, track_ledger_in_manifest,
-    write_active_ledger, EXIT_CONFIG_ERROR, EXIT_INTEGRITY_ERROR, EXIT_SUCCESS, EXIT_USAGE_ERROR,
+    resolve_data_dir, resolve_project_root, resolve_registry_path, save_manifest, seal_refusal,
+    track_ledger_in_manifest, write_active_ledger, EXIT_CONFIG_ERROR, EXIT_INTEGRITY_ERROR,
+    EXIT_SUCCESS, EXIT_USAGE_ERROR,
 };
 use super::output::{CommandOutput, CommandResult, LedgerActivateData, LedgerDeactivateData};
 
@@ -112,12 +113,13 @@ pub fn cmd_ledger_create(
             .replace("{template.name}", template_name);
 
         let derived_name = format!("{}-{}", template_name, id);
+        // A `path_template` is config, so it is the project's path, not the
+        // cwd's: a run created after a `cd` must land where every other run
+        // did, under the managed tree that seals it.
         let file = if PathBuf::from(&resolved_path).is_absolute() {
             PathBuf::from(&resolved_path)
         } else {
-            std::env::current_dir()
-                .unwrap_or_else(|_| PathBuf::from("."))
-                .join(&resolved_path)
+            resolve_project_root(&config.paths.data_dir).join(&resolved_path)
         };
 
         (

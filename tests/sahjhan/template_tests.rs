@@ -78,7 +78,7 @@ fn test_template_create_full_stack() {
     assert_eq!(result, 0, "cmd_ledger_create should succeed");
 
     // Verify ledger file was created at the resolved path.
-    // The path_template is relative so it resolves relative to cwd at runtime.
+    // This fixture's path_template is absolute, so it is used as written.
     // We look it up from the registry to confirm what was stored.
     let reg_path = data_dir.join("ledgers.toml");
     let registry = LedgerRegistry::new(&reg_path).unwrap();

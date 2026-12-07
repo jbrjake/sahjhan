@@ -50,6 +50,47 @@ conversation and then lost with the session.
 
 ---
 
+## RELEASE RULE
+
+**This is a BLOCKING requirement, with the same standing as the two above.**
+
+A release is cut by these steps, the ones v0.28.2 and v0.28.3 were cut by.
+None is skipped, shortened, or swapped for something that seems equivalent.
+
+1. **Pre-flight, mirroring what CI gates on, toolchain included.** CI
+   installs the latest `stable`, and this machine's default lags it.
+   `rustup check` names the current stable (`rustup toolchain install
+   <version>` if it is missing). Run `cargo fmt --all -- --check`,
+   `cargo clippy --all-targets -- -D warnings` and `cargo test` as
+   `cargo +<that version> …`, keeping each run's full output in a file.
+2. **Notes from the range, before the version.** Draft them from
+   `git log <prev-tag>..HEAD` as an untracked `RELEASE-NOTES-vX.Y.Z.md` at
+   the repo root, for the owner to revise. A `feat:` in the range makes it
+   a minor release; with none, it is a patch.
+3. **Bump.** `version` in Cargo.toml, then `cargo check`. Commit Cargo.toml
+   and Cargo.lock alone as `chore: bump version to X.Y.Z`.
+4. **Tag.** `git tag -a vX.Y.Z -m "vX.Y.Z — <summary>"`.
+5. **Push, with the owner's OK in this session.** `main`, then the tag.
+   Origin is SSH, and this sandbox has no SSH identity, so push over HTTPS:
+   `git -c url."https://github.com/".insteadOf=git@github.com: push origin <ref>`.
+6. **Watch the release run to green.** Then
+   `gh release edit vX.Y.Z --notes-file RELEASE-NOTES-vX.Y.Z.md` from the
+   owner's file as they left it, and compare the published body byte for
+   byte against the API JSON.
+7. **Close the loop.** The closure comments the rule above requires, and
+   the version named on every holtz ask the release answers.
+
+A risk on the release path that has been named as unverified is resolved
+before step 4. A tag CI cannot build is a broken public release.
+
+**Why:** v0.29.0's first tag ran step 1 on the local 1.99 default while CI
+was on 1.100.1, whose clippy rejects a duplicated attribute, so the tag
+could not build. 1.100 was installed; `rustup toolchain list` had been cut
+off with `head`. The process lived only in a private memory file. It was
+read at the start of the session and then not followed.
+
+---
+
 ## Worklist
 
 The worklist is meshwork (ritual: the `meshwork@jbrjake` skill), through the committed `docs/meshwork/meshwork` shim pinned by `.meshwork-version`. Tasks are markdown files under `docs/meshwork/`, one per task. `meshwork prime` at session start is the handoff.

@@ -249,7 +249,6 @@ impl LedgerEntry {
     /// The canonical form includes every field EXCEPT `hash` itself. Keys are
     /// sorted alphabetically at all nesting levels. No optional whitespace.
     #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::too_many_arguments)]
     pub fn compute_hash(
         schema: u64,
         seq: u64,

@@ -247,6 +247,8 @@ event_types = ["finding"]
 
 Templates receive the full event history as `events`, an array of objects with `seq`, `event_type`, `timestamp`, and `fields`, plus `state`, `protocol`, `sets`, `ledger_len`, and `violations`.
 
+When the ledger came from a `[ledgers.X]` template, they also get `template_name` and `template_instance_id`, whether `--ledger` or the active-ledger marker picked it.
+
 You can inspect what they see with:
 
 ```bash

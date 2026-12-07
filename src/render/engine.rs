@@ -9,12 +9,12 @@
 // - filter_where_eq          — Tera filter: keep array items where attribute == value (dot-notation supported)
 // - filter_unique_by         — Tera filter: deduplicate array by field, keeping last occurrence (dot-notation supported)
 // - RenderEngine             — Tera-based renderer with config + templates + active_ledger_name
-// - with_active_ledger_name  — set active ledger name for template resolution
-// - resolve_render_ledger    — dispatch to by-name or by-template resolution
+// - with_active_ledger_name  — the registry name of the ledger the command resolved
+// - resolve_render_ledger    — a render's own ledger, by name or by template, with the entry name it opened
 // - resolve_ledger_by_name   — literal registry lookup
 // - resolve_ledger_by_template — template metadata lookup (active first, then most recent)
-// - open_registry_entry      — shared helper to open ledger from registry entry
-// - [build-context]          build_context()        — build template vars from ledger + config; injects template_instance_id/template_name
+// - open_registry_entry      — shared helper to open ledger from registry entry; returns the entry's name beside it
+// - [build-context]          build_context()        — build template vars from ledger + config; injects template_instance_id/template_name of the entry it renders
 // - [render-triggered]       render_triggered()     — render on_transition / on_event
 // - [dump-context]           dump_context()         — export render context as JSON
 
@@ -190,7 +190,8 @@ impl RenderEngine {
         crate::paths::project_root_from(&self.config.paths.data_dir, &cwd)
     }
 
-    /// Resolve the ledger for a render config.
+    /// Resolve the ledger for a render config, with the registry name it was
+    /// opened under.
     ///
     /// If the render has a `ledger` field, attempt to load that ledger from the
     /// registry by name. If it has a `ledger_template` field, resolve via
@@ -200,7 +201,7 @@ impl RenderEngine {
     fn resolve_render_ledger(
         &self,
         render_cfg: &crate::config::RenderConfig,
-    ) -> Result<Option<Ledger>, String> {
+    ) -> Result<Option<(Ledger, String)>, String> {
         if let Some(ref ledger_name) = render_cfg.ledger {
             return self.resolve_ledger_by_name(ledger_name, &render_cfg.target);
         }
@@ -215,7 +216,7 @@ impl RenderEngine {
         &self,
         ledger_name: &str,
         render_target: &str,
-    ) -> Result<Option<Ledger>, String> {
+    ) -> Result<Option<(Ledger, String)>, String> {
         let reg_path = match self.registry_path.as_ref() {
             Some(p) => p,
             None => {
@@ -261,7 +262,7 @@ impl RenderEngine {
         &self,
         tmpl_name: &str,
         render_target: &str,
-    ) -> Result<Option<Ledger>, String> {
+    ) -> Result<Option<(Ledger, String)>, String> {
         let reg_path = match self.registry_path.as_ref() {
             Some(p) => p,
             None => {
@@ -312,7 +313,7 @@ impl RenderEngine {
         &self,
         entry: &crate::ledger::registry::LedgerRegistryEntry,
         render_target: &str,
-    ) -> Result<Option<Ledger>, String> {
+    ) -> Result<Option<(Ledger, String)>, String> {
         let reg_path = self
             .registry_path
             .as_ref()
@@ -343,7 +344,7 @@ impl RenderEngine {
             }
         };
 
-        Ok(Some(ledger))
+        Ok(Some((ledger, entry.name.clone())))
     }
 
     /// Render all configured templates and write them to `render_dir`.
@@ -357,14 +358,14 @@ impl RenderEngine {
         manifest: &mut Manifest,
         ledger_seq: u64,
     ) -> Result<Vec<String>, String> {
-        let default_ctx = self.build_context(ledger)?;
+        let default_ctx = self.build_context(ledger, self.active_ledger_name.as_deref())?;
         let mut rendered = Vec::new();
 
         for render_cfg in &self.config.renders {
             // Use per-render ledger override if specified, otherwise use default.
             let override_ledger = self.resolve_render_ledger(render_cfg)?;
-            let ctx = if let Some(ref ol) = override_ledger {
-                self.build_context(ol)?
+            let ctx = if let Some((ref ol, ref name)) = override_ledger {
+                self.build_context(ol, Some(name))?
             } else {
                 default_ctx.clone()
             };
@@ -443,12 +444,14 @@ impl RenderEngine {
 
             // Use per-render ledger override if specified, otherwise use default.
             let override_ledger = self.resolve_render_ledger(render_cfg)?;
-            let ctx = if let Some(ref ol) = override_ledger {
-                self.build_context(ol)?
+            let ctx = if let Some((ref ol, ref name)) = override_ledger {
+                self.build_context(ol, Some(name))?
             } else {
                 match &default_ctx {
                     Some(ctx) => ctx.clone(),
-                    None => default_ctx.insert(self.build_context(ledger)?).clone(),
+                    None => default_ctx
+                        .insert(self.build_context(ledger, self.active_ledger_name.as_deref())?)
+                        .clone(),
                 }
             };
 
@@ -490,14 +493,23 @@ impl RenderEngine {
     /// Useful for template authors to discover what's available without
     /// trial-and-error.
     pub fn dump_context(&self, ledger: &Ledger) -> Result<serde_json::Value, String> {
-        let ctx = self.build_context(ledger)?;
+        let ctx = self.build_context(ledger, self.active_ledger_name.as_deref())?;
         serde_json::to_value(ctx.into_json())
             .map_err(|e| format!("failed to serialize render context: {}", e))
     }
 
     // [build-context]
     /// Build the Tera context from ledger state and config.
-    fn build_context(&self, ledger: &Ledger) -> Result<tera::Context, String> {
+    ///
+    /// `entry_name` is the registry entry `ledger` was opened under: a render's
+    /// own `ledger` / `ledger_template` entry when it has one, else the
+    /// command's. Its `template_instance_id` and `template_name` go in the
+    /// context, so the run a template names is the run whose events it shows.
+    fn build_context(
+        &self,
+        ledger: &Ledger,
+        entry_name: Option<&str>,
+    ) -> Result<tera::Context, String> {
         let current_state = derive_current_state(&self.config, ledger);
 
         let state_label = self
@@ -573,12 +585,10 @@ impl RenderEngine {
         let violations = ledger.events_of_type("protocol_violation").len();
         ctx.insert("violations", &violations);
 
-        // Inject template instance_id if active ledger has template metadata
-        if let (Some(ref active_name), Some(ref reg_path)) =
-            (&self.active_ledger_name, &self.registry_path)
-        {
+        // The run this ledger belongs to, when a template made it
+        if let (Some(name), Some(ref reg_path)) = (entry_name, &self.registry_path) {
             if let Ok(registry) = LedgerRegistry::new(reg_path) {
-                if let Ok(entry) = registry.resolve(Some(active_name)) {
+                if let Ok(entry) = registry.resolve(Some(name)) {
                     if let Some(ref id) = entry.instance_id {
                         ctx.insert("template_instance_id", id);
                     }

@@ -780,9 +780,20 @@ fn test_checkpoint_no_name_no_active_ledger_fails() {
 const RUN_TEMPLATE: &str = "Run: {{ template_instance_id | default(value=\"?\") }}\n\
                             Template: {{ template_name | default(value=\"?\") }}\n";
 
+/// The run a render names, beside how many findings the ledger it rendered
+/// holds — so a test can tell whether the name and the events agree.
+const RUN_EVENTS_TEMPLATE: &str = "Run: {{ template_instance_id | default(value=\"?\") }}\n\
+    Findings: {{ events | where_eq(attribute=\"event_type\", value=\"finding\") | length }}\n";
+
 /// A project whose run ledgers come from `[ledgers.run]`, with one
 /// `on_transition` render and one `on_event` render, both printing the run.
 fn setup_run_template_dir() -> tempfile::TempDir {
+    setup_run_template_dir_with("")
+}
+
+/// `setup_run_template_dir`, with `extra_renders` appended to renders.toml.
+/// They may use `templates/run.md.tera` ([`RUN_EVENTS_TEMPLATE`]).
+fn setup_run_template_dir_with(extra_renders: &str) -> tempfile::TempDir {
     let dir = tempdir().unwrap();
     let config_dir = dir.path().join("enforcement");
     std::fs::create_dir_all(config_dir.join("templates")).unwrap();
@@ -839,7 +850,8 @@ fields = [{ name = "id", type = "string" }]
     .unwrap();
     std::fs::write(
         config_dir.join("renders.toml"),
-        r#"
+        format!(
+            r#"
 [[renders]]
 target = "STATUS.md"
 template = "templates/status.md.tera"
@@ -850,12 +862,18 @@ target = "FINDINGS.md"
 template = "templates/findings.md.tera"
 trigger = "on_event"
 event_types = ["finding"]
-"#,
+{extra_renders}"#
+        ),
     )
     .unwrap();
     for name in ["status.md.tera", "findings.md.tera"] {
         std::fs::write(config_dir.join("templates").join(name), RUN_TEMPLATE).unwrap();
     }
+    std::fs::write(
+        config_dir.join("templates/run.md.tera"),
+        RUN_EVENTS_TEMPLATE,
+    )
+    .unwrap();
     std::fs::create_dir_all(dir.path().join("output")).unwrap();
 
     sahjhan(dir.path(), &["init"]);
@@ -974,6 +992,60 @@ fn the_flag_and_the_marker_name_the_same_run() {
         rendered(dir.path(), "FINDINGS.md"),
         "Run: 1\nTemplate: run\n"
     );
+}
+
+#[test]
+fn a_render_with_its_own_ledger_names_that_ledger() {
+    // `ledger = "run-1"` renders run-1 whatever the command targeted, so its
+    // run is 1 — not the run the marker points at.
+    let dir = setup_run_template_dir_with(
+        r#"
+[[renders]]
+target = "RUN1.md"
+template = "templates/run.md.tera"
+trigger = "on_event"
+event_types = ["finding"]
+ledger = "run-1"
+"#,
+    );
+    sahjhan(dir.path(), &["ledger", "create", "--from", "run", "1"]);
+    sahjhan(
+        dir.path(),
+        &["ledger", "create", "--from", "run", "2", "--activate"],
+    );
+
+    sahjhan(dir.path(), &["event", "finding", "--field", "id=F1"]);
+
+    assert_eq!(rendered(dir.path(), "RUN1.md"), "Run: 1\nFindings: 0\n");
+    assert_eq!(
+        rendered(dir.path(), "FINDINGS.md"),
+        "Run: 2\nTemplate: run\n"
+    );
+}
+
+#[test]
+fn a_ledger_template_render_names_the_run_it_rendered() {
+    // With no run targeted, `ledger_template = "run"` renders the newest run.
+    // The run it names is that one, not the ledger the event went to.
+    let dir = setup_run_template_dir_with(
+        r#"
+[[renders]]
+target = "LATEST.md"
+template = "templates/run.md.tera"
+trigger = "on_event"
+event_types = ["finding"]
+ledger_template = "run"
+"#,
+    );
+    sahjhan(dir.path(), &["ledger", "create", "--from", "run", "1"]);
+    sahjhan(
+        dir.path(),
+        &["--ledger", "run-1", "event", "finding", "--field", "id=F1"],
+    );
+
+    sahjhan(dir.path(), &["event", "finding", "--field", "id=F2"]);
+
+    assert_eq!(rendered(dir.path(), "LATEST.md"), "Run: 1\nFindings: 1\n");
 }
 
 #[test]

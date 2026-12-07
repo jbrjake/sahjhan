@@ -6,7 +6,7 @@ seq: 25
 docs: [CLAUDE.md#flow-path-anchoring]
 relates: [sj-eeacq4g]
 verify: run cargo test target=sahjhan ledger_create_from_a_subdirectory_lands_the_run_in_the_project
-status: open
+status: done
 created: 2026-12-07T22:11Z
 ---
 Found while working sj-eeacq4g (2026-12-07). `ledger create --from <t> <id>`
@@ -31,3 +31,8 @@ relative to the cwd.
 
 ## log
 - 2026-12-07T22:11Z created
+- 2026-12-07T22:11Z open→doing — claimed by claude (7046447e-0029-4996-aa7e-68a91f702e04)
+- 2026-12-07T22:12Z doing→done — verify exit 0 @ 36e2608+6
+
+## comments
+- 2026-12-07T22:12Z [claude (7046447e-0029-4996-aa7e-68a91f702e04)] Fixed in 36e2608. The only cwd join near a managed path: the other current_dir() calls in src/ are typed paths (--config-dir, --path, ledger import) or the deliberate caller_dir anchor. Ships in the same release as sj-eeacq4g and sj-j65t7j9; holtz's answer comment for ho-whmfx2g should mention it, since holtz creates every run with this command.

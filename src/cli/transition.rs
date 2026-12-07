@@ -8,12 +8,13 @@
 // - report_transition_error() — print a blocked or failed transition; GateBlocked + AllCandidatesBlocked
 // - [cmd-gate-check] cmd_gate_check() — dry-run gate evaluation; multi-candidate aware
 // - [record-and-render] record_and_render() — shared event recording + render triggering logic
-// - validate_event_fields() — validate event fields against an EventConfig (shared by cmd_event + cmd_authed_event)
+// - validate_event_fields() — validate event fields against an EventConfig: required, pattern, values, set (shared by cmd_event, cmd_authed_event, the daemon's record_event)
 // - [cmd-event] cmd_event() — record a protocol event
 
 use std::collections::HashMap;
 
 use crate::config::events::EventConfig;
+use crate::config::SetConfig;
 use crate::gates::evaluator::{evaluate_gates, GateContext};
 use crate::manifest::lock::ManifestLock;
 use crate::state::machine::StateMachine;
@@ -537,6 +538,7 @@ pub fn record_and_render(
 /// constraints on all provided fields (including optional ones).
 pub fn validate_event_fields(
     event_config: &EventConfig,
+    sets: &HashMap<String, SetConfig>,
     fields: &HashMap<String, String>,
     event_type: &str,
 ) -> Result<(), (i32, String)> {
@@ -553,20 +555,55 @@ pub fn validate_event_fields(
         }
     }
 
-    // Validate provided field values against patterns and allowed values
+    // Validate provided field values against patterns, allowed values and sets.
+    // `[validate]` refuses a pattern that does not compile and a set nobody
+    // declared, so neither should reach here; if one does, the value is
+    // refused rather than the constraint skipped.
     for field_def in &event_config.fields {
         if let Some(value) = fields.get(&field_def.name) {
             if let Some(pattern) = &field_def.pattern {
-                if let Ok(re) = regex::Regex::new(pattern) {
-                    if !re.is_match(value) {
-                        return Err((
+                let matches = regex::Regex::new(pattern)
+                    .map(|re| re.is_match(value))
+                    .map_err(|e| {
+                        (
                             EXIT_USAGE_ERROR,
                             format!(
-                                "error: field '{}' value '{}' doesn't match pattern '{}'",
-                                field_def.name, value, pattern
+                                "error: field '{}' pattern '{}' does not compile: {}",
+                                field_def.name, pattern, e
                             ),
-                        ));
-                    }
+                        )
+                    })?;
+                if !matches {
+                    return Err((
+                        EXIT_USAGE_ERROR,
+                        format!(
+                            "error: field '{}' value '{}' doesn't match pattern '{}'",
+                            field_def.name, value, pattern
+                        ),
+                    ));
+                }
+            }
+            if let Some(set_name) = &field_def.set {
+                let members = sets.get(set_name).map(|s| &s.values).ok_or_else(|| {
+                    (
+                        EXIT_USAGE_ERROR,
+                        format!(
+                            "error: field '{}' names set '{}', which is not declared",
+                            field_def.name, set_name
+                        ),
+                    )
+                })?;
+                if !members.contains(value) {
+                    return Err((
+                        EXIT_USAGE_ERROR,
+                        format!(
+                            "error: field '{}' value '{}' is not a member of set '{}' ({})",
+                            field_def.name,
+                            value,
+                            set_name,
+                            members.join(", ")
+                        ),
+                    ));
                 }
             }
             if let Some(allowed) = &field_def.values {
@@ -638,7 +675,9 @@ pub fn cmd_event(
 
     // Validate fields against events.toml definitions (E11)
     if let Some(event_config) = config.events.get(event_type) {
-        if let Err((code, msg)) = validate_event_fields(event_config, &fields, event_type) {
+        if let Err((code, msg)) =
+            validate_event_fields(event_config, &config.sets, &fields, event_type)
+        {
             eprintln!("{}", msg);
             return code;
         }

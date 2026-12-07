@@ -22,6 +22,7 @@ fn test_events() -> HashMap<String, EventConfig> {
                     field_type: "string".to_string(),
                     pattern: None,
                     values: None,
+                    set: None,
                     optional: false,
                 },
                 EventFieldConfig {
@@ -29,6 +30,7 @@ fn test_events() -> HashMap<String, EventConfig> {
                     field_type: "string".to_string(),
                     pattern: None,
                     values: None,
+                    set: None,
                     optional: false,
                 },
             ],

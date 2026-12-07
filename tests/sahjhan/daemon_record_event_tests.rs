@@ -39,6 +39,10 @@ description = "record_event op test"
 managed = ["output"]
 data_dir = "output/.sahjhan"
 render_dir = "output"
+
+[sets.perspective]
+description = "Analytical lens"
+values = ["security", "data-flow"]
 {protocol_extra}"#
         ),
     )
@@ -84,6 +88,13 @@ description = "A finding set aside"
 fields = [
     { name = "id", type = "string" },
     { name = "reason", type = "string" },
+]
+
+# A field whose values come from a declared set (holtz#ho-j0j2a5k).
+[events.lens_finding]
+description = "A finding under one lens"
+fields = [
+    { name = "perspective", type = "string", set = "perspective" },
 ]
 "#,
     )
@@ -209,6 +220,32 @@ fn test_record_event_rejects_field_pattern_violation() {
     );
 
     stop_daemon(&mut daemon);
+}
+
+#[test]
+#[ignore]
+fn test_record_event_rejects_a_value_outside_the_fields_set() {
+    let dir = setup_dir();
+    let mut daemon = start_daemon(dir.path());
+    wait_for_socket(dir.path());
+
+    let member = send_request(
+        dir.path(),
+        r#"{"op": "record_event", "event_type": "lens_finding", "fields": {"perspective": "security"}}"#,
+    );
+    let outsider = send_request(
+        dir.path(),
+        r#"{"op": "record_event", "event_type": "lens_finding", "fields": {"perspective": "not-a-lens"}}"#,
+    );
+
+    stop_daemon(&mut daemon);
+
+    assert_eq!(member["ok"], true, "a member must land: {:?}", member);
+    assert_eq!(outsider["ok"], false);
+    assert_eq!(outsider["error"], "invalid_field");
+    let events = ledger_events(dir.path(), "lens_finding");
+    assert_eq!(events.len(), 1, "only the member lands");
+    assert_eq!(events[0]["fields"]["perspective"], "security");
 }
 
 #[test]

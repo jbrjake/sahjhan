@@ -5,7 +5,7 @@
 // ## Index
 // - EventsFile              — top-level wrapper
 // - EventConfig             — single event type definition; `restricted` marks HMAC-only events; `attestation` names its evidence strength
-// - EventFieldConfig        — field name, type, pattern, allowed values, optional flag
+// - EventFieldConfig        — field name, type, pattern, allowed values, the declared set its values come from, optional flag; unknown keys refused
 // - ProducerConfig          — a declared producer of an event, with an optional state window
 // - GENESIS … CONFIG_RESEAL — each engine event type, named once for its writer, its readers and the list
 // - ENGINE_EVENTS           — event types the engine itself writes; part of the vocabulary without being declared
@@ -97,13 +97,26 @@ pub struct ProducerConfig {
 /// one: "which write path recorded this" is the engine's record of the append,
 /// so it lives on the ledger entry beside `seq` and `ts` and is queryable as
 /// `recorded_by`, rather than as a field nobody may write (#50).
+///
+/// `pattern`, `values` and `set` each constrain the value a writer supplies,
+/// and a value must pass every one the field declares.
+///
+/// `deny_unknown_fields`: a key this struct cannot act on is a load error, not
+/// an inert line. Before `set` existed, `set = "perspective"` parsed clean and
+/// validated nothing, which is the outcome a misspelling of any key here would
+/// otherwise still get.
 #[derive(Debug, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct EventFieldConfig {
     pub name: String,
     #[serde(rename = "type")]
     pub field_type: String,
     pub pattern: Option<String>,
     pub values: Option<Vec<String>>,
+    /// A declared `[sets.<name>]` whose `values` this field's value must be one
+    /// of — one list for every event that carries the field, rather than a
+    /// `values` copy in each (holtz#ho-j0j2a5k).
+    pub set: Option<String>,
     #[serde(default)]
     pub optional: bool,
 }

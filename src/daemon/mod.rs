@@ -860,7 +860,7 @@ fn handle_record_event(
         }
     };
 
-    if let Err((_, msg)) = validate_event_fields(event_config, &fields, event_type) {
+    if let Err((_, msg)) = validate_event_fields(event_config, &config.sets, &fields, event_type) {
         return Response::err("invalid_field", &msg);
     }
 

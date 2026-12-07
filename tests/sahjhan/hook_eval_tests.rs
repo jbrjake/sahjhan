@@ -528,6 +528,7 @@ fn test_hook_eval_auto_record() {
                 field_type: "string".to_string(),
                 pattern: None,
                 values: None,
+                set: None,
                 optional: false,
             }],
             restricted: None,

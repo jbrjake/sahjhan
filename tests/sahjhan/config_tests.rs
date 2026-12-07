@@ -52,6 +52,170 @@ fields = [
 }
 
 #[test]
+fn test_event_field_set_deserializes() {
+    let toml_str = r#"
+[events.finding]
+description = "Test"
+fields = [
+    { name = "perspective", type = "string", set = "perspective" },
+    { name = "id", type = "string" },
+]
+"#;
+    let events_file: sahjhan::config::events::EventsFile = toml::from_str(toml_str).unwrap();
+    let event = &events_file.events["finding"];
+    assert_eq!(event.fields[0].set.as_deref(), Some("perspective"));
+    assert_eq!(event.fields[1].set, None);
+}
+
+#[test]
+fn test_event_field_unknown_key_is_a_load_error() {
+    // On 0.28.3 `set = …` parsed clean and did nothing. A misspelling of it —
+    // or of any key — must not get the same treatment.
+    let toml_str = r#"
+[events.finding]
+description = "Test"
+fields = [
+    { name = "perspective", type = "string", sets = "perspective" },
+]
+"#;
+    let err = toml::from_str::<sahjhan::config::events::EventsFile>(toml_str)
+        .expect_err("an unknown field key must not parse");
+    assert!(err.to_string().contains("sets"), "{}", err);
+}
+
+/// The minimal example with `events.toml` replaced and `extra_protocol`
+/// appended to its protocol.toml.
+fn minimal_with_events(extra_protocol: &str, events_toml: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let src = Path::new("examples/minimal");
+    for file in ["states.toml", "transitions.toml", "hooks.toml"] {
+        std::fs::copy(src.join(file), dir.path().join(file)).unwrap();
+    }
+    let protocol = std::fs::read_to_string(src.join("protocol.toml")).unwrap();
+    std::fs::write(
+        dir.path().join("protocol.toml"),
+        format!("{}\n{}", protocol, extra_protocol),
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("events.toml"), events_toml).unwrap();
+    dir
+}
+
+#[test]
+fn test_validate_rejects_a_field_naming_an_undeclared_set() {
+    let dir = minimal_with_events(
+        "",
+        r#"
+[events.finding]
+description = "A finding"
+fields = [{ name = "perspective", type = "string", set = "perspectives" }]
+"#,
+    );
+    let errors = sahjhan::config::ProtocolConfig::load(dir.path())
+        .unwrap()
+        .validate();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.contains("event 'finding' field 'perspective'")
+                && e.contains("set 'perspectives'")
+                && e.contains("check")),
+        "an undeclared set must be refused, naming the declared ones: {:?}",
+        errors
+    );
+}
+
+#[test]
+fn test_validate_accepts_a_field_naming_a_declared_set() {
+    let dir = minimal_with_events(
+        "[sets.perspective]\ndescription = \"Lens\"\nvalues = [\"security\"]\n",
+        r#"
+[events.finding]
+description = "A finding"
+fields = [{ name = "perspective", type = "string", set = "perspective" }]
+"#,
+    );
+    let errors = sahjhan::config::ProtocolConfig::load(dir.path())
+        .unwrap()
+        .validate();
+    assert!(errors.is_empty(), "{:?}", errors);
+}
+
+#[test]
+fn test_validate_rejects_a_field_pattern_that_does_not_compile() {
+    // `event` used to skip a pattern it could not compile, so a typo'd
+    // pattern was a field nothing validated.
+    let dir = minimal_with_events(
+        "",
+        r#"
+[events.finding]
+description = "A finding"
+fields = [{ name = "id", type = "string", pattern = "^F-(\\d+$" }]
+"#,
+    );
+    let errors = sahjhan::config::ProtocolConfig::load(dir.path())
+        .unwrap()
+        .validate();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.contains("event 'finding' field 'id'") && e.contains("pattern")),
+        "a pattern that does not compile must be refused: {:?}",
+        errors
+    );
+}
+
+#[test]
+fn test_validate_event_fields_refuses_rather_than_skips_a_broken_constraint() {
+    // `[validate]` keeps both of these out of a sealed config; a writer that
+    // meets one anyway refuses the value instead of waving it through.
+    use sahjhan::cli::transition::validate_event_fields;
+    let events: sahjhan::config::events::EventsFile = toml::from_str(
+        r#"
+[events.e]
+description = "e"
+fields = [
+    { name = "id", type = "string", pattern = "^F-(\\d+$" },
+    { name = "lens", type = "string", set = "nowhere", optional = true },
+]
+"#,
+    )
+    .unwrap();
+    let event = &events.events["e"];
+    let sets = std::collections::HashMap::new();
+    let fields = |pairs: &[(&str, &str)]| {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect::<std::collections::HashMap<_, _>>()
+    };
+
+    let (_, msg) = validate_event_fields(event, &sets, &fields(&[("id", "F-1")]), "e").unwrap_err();
+    assert!(msg.contains("does not compile"), "{}", msg);
+
+    let event_ok_pattern: sahjhan::config::events::EventsFile = toml::from_str(
+        r#"
+[events.e]
+description = "e"
+fields = [{ name = "lens", type = "string", set = "nowhere" }]
+"#,
+    )
+    .unwrap();
+    let (_, msg) = validate_event_fields(
+        &event_ok_pattern.events["e"],
+        &sets,
+        &fields(&[("lens", "security")]),
+        "e",
+    )
+    .unwrap_err();
+    assert!(
+        msg.contains("set 'nowhere', which is not declared"),
+        "{}",
+        msg
+    );
+}
+
+#[test]
 fn test_event_config_restricted_field() {
     use tempfile::tempdir;
 

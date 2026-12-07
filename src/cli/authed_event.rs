@@ -80,7 +80,9 @@ pub fn cmd_authed_event(
 
     // Validate fields against events.toml definitions
     if let Some(event_config) = config.events.get(event_type) {
-        if let Err((code, msg)) = validate_event_fields(event_config, &fields, event_type) {
+        if let Err((code, msg)) =
+            validate_event_fields(event_config, &config.sets, &fields, event_type)
+        {
             eprintln!("{}", msg);
             return code;
         }

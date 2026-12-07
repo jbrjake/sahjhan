@@ -418,6 +418,40 @@ impl ProtocolConfig {
                         crate::ledger::entry::ENVELOPE_COLUMNS.join(", ")
                     ));
                 }
+
+                // 5c. A field's `set` names a declared set. One that does not
+                // would refuse every value the field is given, or — read
+                // leniently — validate none of them.
+                if let Some(ref set_name) = field.set {
+                    if !self.sets.contains_key(set_name) {
+                        let mut declared: Vec<&str> =
+                            self.sets.keys().map(|s| s.as_str()).collect();
+                        declared.sort_unstable();
+                        errors.push(format!(
+                            "event '{}' field '{}' names set '{}', which is not declared \
+                             in protocol.toml (declared: {})",
+                            event_name,
+                            field.name,
+                            set_name,
+                            if declared.is_empty() {
+                                "none".to_string()
+                            } else {
+                                declared.join(", ")
+                            }
+                        ));
+                    }
+                }
+
+                // 5d. A field's `pattern` compiles. One that does not is a
+                // constraint the writer can never be checked against.
+                if let Some(ref pattern) = field.pattern {
+                    if let Err(e) = regex::Regex::new(pattern) {
+                        errors.push(format!(
+                            "event '{}' field '{}' has a pattern that does not compile: {}",
+                            event_name, field.name, e
+                        ));
+                    }
+                }
             }
         }
 

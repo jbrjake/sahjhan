@@ -2315,6 +2315,157 @@ fn test_required_field_still_required_with_optional_present() {
         .stderr(predicate::str::contains("missing field 'id'"));
 }
 
+// ---------------------------------------------------------------------------
+// A field whose values come from a declared set (holtz#ho-j0j2a5k)
+//
+// holtz's shape: thirteen lens names in `[sets.perspective]`, and a
+// `perspective` field on every finding-family event. Naming the set on the
+// field validates it once, rather than restating the values in each event.
+// ---------------------------------------------------------------------------
+
+fn setup_field_set_dir() -> tempfile::TempDir {
+    let dir = tempdir().unwrap();
+    let config_dir = dir.path().join("enforcement");
+    std::fs::create_dir_all(&config_dir).unwrap();
+    std::fs::write(
+        config_dir.join("protocol.toml"),
+        r#"
+[protocol]
+name = "test-field-set"
+version = "1.0.0"
+description = "Field set test"
+
+[paths]
+managed = ["output"]
+data_dir = "output/.sahjhan"
+render_dir = "output"
+
+[sets.perspective]
+description = "Analytical lens"
+values = ["security", "data-flow", "concurrency"]
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        config_dir.join("states.toml"),
+        "[states.idle]\nlabel = \"Idle\"\ninitial = true\n",
+    )
+    .unwrap();
+    std::fs::write(
+        config_dir.join("transitions.toml"),
+        "[[transitions]]\nfrom = \"idle\"\nto = \"idle\"\ncommand = \"noop\"\ngates = []\n",
+    )
+    .unwrap();
+    std::fs::write(
+        config_dir.join("events.toml"),
+        r#"
+[events.finding]
+description = "A finding"
+fields = [
+    { name = "id", type = "string" },
+    { name = "perspective", type = "string", set = "perspective" },
+]
+
+[events.lens_sweep_started]
+description = "A lens sweep began"
+fields = [
+    { name = "perspective", type = "string", set = "perspective", optional = true },
+]
+"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.path().join("output")).unwrap();
+    Command::cargo_bin("sahjhan")
+        .unwrap()
+        .args(["--config-dir", "enforcement", "init"])
+        .current_dir(dir.path())
+        .assert()
+        .success();
+    dir
+}
+
+fn findings_recorded(dir: &std::path::Path) -> usize {
+    std::fs::read_to_string(dir.join("output/.sahjhan/ledger.jsonl"))
+        .unwrap()
+        .lines()
+        .filter(|l| l.contains("\"type\":\"finding\""))
+        .count()
+}
+
+#[test]
+fn event_field_set_accepts_a_member() {
+    let dir = setup_field_set_dir();
+    for lens in ["security", "data-flow"] {
+        Command::cargo_bin("sahjhan")
+            .unwrap()
+            .args([
+                "--config-dir",
+                "enforcement",
+                "event",
+                "finding",
+                "--field",
+                "id=F1",
+                "--field",
+                &format!("perspective={}", lens),
+            ])
+            .current_dir(dir.path())
+            .assert()
+            .success();
+    }
+    assert_eq!(findings_recorded(dir.path()), 2);
+}
+
+#[test]
+fn event_field_set_refuses_a_non_member() {
+    let dir = setup_field_set_dir();
+    for value in ["not-a-lens", "Security", ""] {
+        Command::cargo_bin("sahjhan")
+            .unwrap()
+            .args([
+                "--config-dir",
+                "enforcement",
+                "event",
+                "finding",
+                "--field",
+                "id=F1",
+                "--field",
+                &format!("perspective={}", value),
+            ])
+            .current_dir(dir.path())
+            .assert()
+            .code(4)
+            .stderr(predicate::str::contains(format!(
+                "field 'perspective' value '{}' is not a member of set 'perspective'",
+                value
+            )));
+    }
+    assert_eq!(
+        findings_recorded(dir.path()),
+        0,
+        "a refused event lands nothing"
+    );
+}
+
+#[test]
+fn event_field_set_checks_an_optional_field_only_when_given() {
+    let dir = setup_field_set_dir();
+    let event = |fields: &[&str]| {
+        let mut cmd = Command::cargo_bin("sahjhan").unwrap();
+        cmd.args(["--config-dir", "enforcement", "event", "lens_sweep_started"]);
+        for f in fields {
+            cmd.args(["--field", f]);
+        }
+        cmd.current_dir(dir.path()).assert()
+    };
+    event(&[]).success();
+    event(&["perspective=concurrency"]).success();
+    event(&["perspective=nope"])
+        .code(4)
+        .stderr(predicate::str::contains(
+            "not a member of set 'perspective'",
+        ));
+}
+
 // ===========================================================================
 // Task 5 — branching transition tests
 // ===========================================================================

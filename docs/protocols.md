@@ -178,6 +178,21 @@ $ sahjhan set complete test-suites unit-tests
 
 That records a `set_member_complete` event with `set=test-suites` and `member=unit-tests`. The `set_covered` gate asks whether every member has one. Its `event` and `field` parameters name which events count as check-offs; you'll almost always use the values shown above, since that's what `set complete` writes.
 
+On its own, a check-off is just the agent's word. To put conditions on it, name a transition `set complete <set>` and give it gates:
+
+```toml
+[[transitions]]
+from = "writing-tests"
+to = "writing-tests"
+command = "set complete test-suites"
+args = ["suite"]
+gates = [
+    { type = "command_succeeds", cmd = "ls tests/{{suite}}/test_*.py", intent = "a suite with no tests in it isn't written" },
+]
+```
+
+Now `sahjhan set complete test-suites unit-tests` runs that transition. The first name in `args` receives the member, the gates run, and the completion is recorded with the move or not at all. In a state the transition doesn't leave from, nobody can check anything off. `sahjhan transition "set complete test-suites" unit-tests` is the same act spelled out, and `sahjhan event set_member_complete` is refused for that set. A config won't load if the transition names a set that isn't declared or has no `args` to receive the member.
+
 Aliases are shorthand. `sahjhan start` expands to `sahjhan transition start`.
 
 `protocol.toml` also carries `[queries]`, `[[boundaries]]`, `[attestation]`, and `[lint]`. Those are covered in [lint.md](lint.md). `[guards.write_gated]` is covered in [hooks.md](hooks.md), and `[ledgers]` is covered in

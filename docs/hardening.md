@@ -419,6 +419,7 @@ This means the ledger has two tiers of evidence, machine-attested (the gate ran,
 | Fabricate history entries | Every entry is hash-linked. Fabricate one, the chain breaks. |
 | `sahjhan event quiz_passed --field pass=true` | Restricted. Needs HMAC proof the agent can't forge. |
 | `sahjhan event state_transition --field to=done` | Refused. That's the engine's own record, and so are `config_reseal`, `gate_attestation`, and `genesis`. |
+| `sahjhan set complete perspective security` with the work not done | If a `set complete perspective` transition gates that set, its gates run and say no. Writing the `set_member_complete` event by hand is refused too. |
 | `sahjhan event finding_deferred --field recorded_by=hook:…` | That's just a field. The entry's own `recorded_by` still says `agent:cli`. |
 | Read the session key to forge proofs | No key on disk. It's in the daemon's memory. `ptrace` blocked. |
 | Write a script that reads the key indirectly | There's nothing to read. The key never touches the filesystem. |

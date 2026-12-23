@@ -33,7 +33,7 @@ sahjhan transition <command> [args...]    Execute a named transition (runs gates
 sahjhan gate check <command> [args...]    Dry-run gate evaluation (✓ / ✗ / ?)
 sahjhan event <type> [--field K=V]        Record a protocol event
 sahjhan set status <set>                  Show set completion progress
-sahjhan set complete <set> <member>       Record set member completion
+sahjhan set complete <set> <member>       Complete a member (runs the set's gates, if it has any)
 sahjhan render                            Regenerate markdown views from the ledger
 sahjhan render --dump-context             Dump the render context as JSON
 sahjhan mermaid [--rendered]              Protocol diagram: stateDiagram-v2, or ASCII

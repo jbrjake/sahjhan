@@ -48,6 +48,87 @@ fn setup_initialized_dir() -> tempfile::TempDir {
     dir
 }
 
+/// The stderr of `command` on the minimal protocol with `entry` appended to
+/// its renders.toml, after asserting that it failed.
+fn refused_render(command: &str, entry: &str) -> String {
+    let dir = tempdir().unwrap();
+    copy_minimal_config(dir.path());
+    let renders = dir.path().join("enforcement/renders.toml");
+    let text = std::fs::read_to_string(&renders).unwrap();
+    std::fs::write(&renders, format!("{}\n{}", text, entry)).unwrap();
+    let out = Command::cargo_bin("sahjhan")
+        .unwrap()
+        .args(["--config-dir", "enforcement", command])
+        .current_dir(dir.path())
+        .assert()
+        .failure();
+    assert!(
+        !dir.path().join("output/.sahjhan/ledger.jsonl").exists(),
+        "a config whose render never fires must not be sealed"
+    );
+    String::from_utf8_lossy(&out.get_output().stderr).to_string()
+}
+
+#[test]
+fn test_a_render_with_a_trigger_nothing_fires_is_refused() {
+    // holtz#ho-1xz2eb6, its entry verbatim: this validated clean, and the run
+    // that reached `converged` never got the file.
+    let entry = "[[renders]]\ntarget = \"SUMMARY.md\"\ntemplate = \"templates/status.md.tera\"\ntrigger = \"on_state\"\nstate = \"converged\"\n";
+    for command in ["validate", "init"] {
+        let stderr = refused_render(command, entry);
+        for want in [
+            "SUMMARY.md",
+            "'on_state'",
+            "on_transition, on_event",
+            "unknown key 'state'",
+        ] {
+            assert!(
+                stderr.contains(want),
+                "{}: no {} in {}",
+                command,
+                want,
+                stderr
+            );
+        }
+    }
+}
+
+#[test]
+fn test_a_render_key_nothing_reads_is_refused_on_a_good_trigger() {
+    let entry = "[[renders]]\ntarget = \"S.md\"\ntemplate = \"templates/status.md.tera\"\ntrigger = \"on_event\"\nevent_type = [\"set_member_complete\"]\n";
+    let stderr = refused_render("validate", entry);
+    assert!(stderr.contains("unknown key 'event_type'"), "{}", stderr);
+    assert!(stderr.contains("event_types"), "names the keys: {}", stderr);
+}
+
+#[test]
+fn test_a_render_on_an_empty_list_of_events_is_refused() {
+    let entry = "[[renders]]\ntarget = \"S.md\"\ntemplate = \"templates/status.md.tera\"\ntrigger = \"on_event\"\nevent_types = []\n";
+    let stderr = refused_render("validate", entry);
+    assert!(stderr.contains("'S.md'"), "{}", stderr);
+    assert!(stderr.contains("empty event_types"), "{}", stderr);
+}
+
+#[test]
+fn test_a_render_may_name_the_completion_event_without_declaring_it() {
+    // The engine writes `set_member_complete` and fires its renders, whether or
+    // not events.toml mentions it.
+    let dir = tempdir().unwrap();
+    copy_minimal_config(dir.path());
+    let events = dir.path().join("enforcement/events.toml");
+    std::fs::write(
+        &events,
+        "[events.noted]\ndescription = \"n\"\nfields = []\n",
+    )
+    .unwrap();
+    Command::cargo_bin("sahjhan")
+        .unwrap()
+        .args(["--config-dir", "enforcement", "validate"])
+        .current_dir(dir.path())
+        .assert()
+        .success();
+}
+
 #[test]
 fn test_init_creates_ledger() {
     let dir = setup_initialized_dir();

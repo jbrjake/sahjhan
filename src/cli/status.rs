@@ -10,6 +10,7 @@
 use std::collections::HashMap;
 
 use crate::config::events::SET_MEMBER_COMPLETE;
+use crate::config::renders::ON_EVENT;
 use crate::gates::evaluator::{evaluate_gates, GateContext};
 use crate::ledger::registry::LedgerMode;
 use crate::state::machine::StateMachine;
@@ -407,7 +408,7 @@ pub fn cmd_set_complete(
                         .map(|e| e.seq)
                         .unwrap_or(0);
                     match engine.render_triggered(
-                        "on_event",
+                        ON_EVENT,
                         Some(SET_MEMBER_COMPLETE),
                         machine.ledger(),
                         &render_dir,

@@ -14,6 +14,7 @@
 use std::collections::HashMap;
 
 use crate::config::events::{engine_record_writer, EventConfig, SET_MEMBER_COMPLETE};
+use crate::config::renders::{ON_EVENT, ON_TRANSITION};
 use crate::config::SetConfig;
 use crate::gates::evaluator::{evaluate_gates, GateContext};
 use crate::manifest::lock::ManifestLock;
@@ -88,9 +89,9 @@ pub(super) fn render_after_transitions(
         }
     };
 
-    run("on_transition", None, manifest);
+    run(ON_TRANSITION, None, manifest);
     for event_type in emitted_events {
-        run("on_event", Some(event_type), manifest);
+        run(ON_EVENT, Some(event_type), manifest);
     }
 
     render_count
@@ -516,7 +517,7 @@ pub fn record_and_render(
                         .map(|e| e.seq)
                         .unwrap_or(0);
                     match engine.render_triggered(
-                        "on_event",
+                        ON_EVENT,
                         Some(event_type),
                         machine.ledger(),
                         &render_dir,

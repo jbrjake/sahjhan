@@ -26,6 +26,7 @@ use serde_json::json;
 use tera::Tera;
 use tera::Value;
 
+use crate::config::renders::ON_EVENT;
 use crate::config::ProtocolConfig;
 use crate::ledger::chain::Ledger;
 use crate::ledger::registry::LedgerRegistry;
@@ -406,9 +407,9 @@ impl RenderEngine {
     // [render-triggered]
     /// Render only templates that match a specific trigger type.
     ///
-    /// - `trigger` is `"on_transition"` or `"on_event"`.
-    /// - For `"on_event"` triggers, `event_type` is checked against the
-    ///   render config's `event_types` list.
+    /// - `trigger` is one of `RENDER_TRIGGERS`.
+    /// - For `ON_EVENT`, `event_type` is checked against the render config's
+    ///   `event_types` list; an entry without one renders on every event.
     pub fn render_triggered(
         &self,
         trigger: &str,
@@ -429,7 +430,7 @@ impl RenderEngine {
             }
 
             // For on_event triggers, check if the event type matches
-            if trigger == "on_event" {
+            if trigger == ON_EVENT {
                 if let Some(et) = event_type {
                     if let Some(allowed) = &render_cfg.event_types {
                         if !allowed.iter().any(|a| a == et) {

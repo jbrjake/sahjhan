@@ -10,6 +10,7 @@
 // - [validate-gate]         ProtocolConfig::validate_gate()  — recursive gate validator (composite + leaf)
 // - [check-gate-anchor]     check_gate_anchor()              — recursive scan for an `anchor` the engine cannot act on
 // - [check-emit-anchor]     check_emit_anchor()              — an emit's `anchor`: unreadable, or on an emit that runs no command
+// - [check-render]          check_render()                   — a render nothing would ever write, or a key no render has
 // - [resolve-gate-since]    ProtocolConfig::resolve_gate_since()   — a gate's `since` param as written → baseline event type
 // - [resolve-since-anchor]  ProtocolConfig::resolve_since_anchor() — `since` form → baseline event type, or why not
 // - SinceAnchorError        — a non-string value, an unrecognized form, or a prefixed form naming an undeclared event type
@@ -525,6 +526,12 @@ impl ProtocolConfig {
             }
         }
 
+        // 6c. Every render can fire. Here for the reason 6 is: the file such a
+        // render names is missing without a word, so the config must not seal.
+        for render in &self.renders {
+            check_render(render, &mut errors);
+        }
+
         errors
     }
 
@@ -881,10 +888,12 @@ impl ProtocolConfig {
 
         // 9. Render event type validation.
         for render in &self.renders {
-            if render.trigger == "on_event" {
+            if render.trigger == renders::ON_EVENT {
                 if let Some(ref types) = render.event_types {
                     for et in types {
-                        if !event_types.contains(et.as_str()) {
+                        // The engine writes a completion, and fires its
+                        // renders, whether or not events.toml declares it.
+                        if !event_types.contains(et.as_str()) && et != events::SET_MEMBER_COMPLETE {
                             errors.push(format!(
                                 "renders.toml: render for '{}' references undefined event type '{}'",
                                 render.target, et
@@ -1470,6 +1479,40 @@ fn check_emit_anchor(emit: &EmitConfig, location: &str, errors: &mut Vec<String>
              the directory a command runs in, and this emit resolves its fields \
              from the ledger and the transition's args, which have no directory",
             location, emit.event
+        ));
+    }
+}
+
+/// Report a render entry that no transition and no event would ever write, and
+/// any key the engine does not read.
+///
+/// Every defect is reported, not the first: they tend to arrive together, as in
+/// `trigger = "on_state"` beside `state = "converged"` (holtz#ho-1xz2eb6).
+// [check-render]
+fn check_render(render: &RenderConfig, errors: &mut Vec<String>) {
+    if !renders::RENDER_TRIGGERS.contains(&render.trigger.as_str()) {
+        errors.push(format!(
+            "renders.toml: render for '{}' has trigger '{}', which nothing fires, so \
+             it would never be written (triggers: {})",
+            render.target,
+            render.trigger,
+            renders::RENDER_TRIGGERS.join(", ")
+        ));
+    }
+    if render.trigger == renders::ON_EVENT && render.event_types.as_ref().is_some_and(Vec::is_empty)
+    {
+        errors.push(format!(
+            "renders.toml: render for '{}' has an empty event_types, which no event \
+             matches — name the events, or drop the key to render on every one",
+            render.target
+        ));
+    }
+    for key in render.unknown.keys() {
+        errors.push(format!(
+            "renders.toml: render for '{}' has unknown key '{}' (keys: {})",
+            render.target,
+            key,
+            renders::RENDER_KEYS.join(", ")
         ));
     }
 }

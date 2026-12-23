@@ -506,6 +506,7 @@ fn test_validate_render_both_ledger_and_ledger_template() {
         event_types: None,
         ledger: Some("default".to_string()),
         ledger_template: Some("run".to_string()),
+        unknown: Default::default(),
     });
     let (errors, _) = config.validate_deep(Path::new("examples/minimal"));
     assert!(
@@ -528,6 +529,7 @@ fn test_validate_render_ledger_template_references_valid_template() {
         event_types: None,
         ledger: None,
         ledger_template: Some("nonexistent".to_string()),
+        unknown: Default::default(),
     });
     let (errors, _) = config.validate_deep(Path::new("examples/minimal"));
     assert!(

@@ -398,11 +398,11 @@ Every command and snapshot gate attests by default. If a gate runs something tri
 { type = "command_succeeds", cmd = "echo warmup", attest = false }
 ```
 
-The attestation event is `restricted`: mark it in your `events.toml` and the agent can't forge one via `sahjhan event`. It'll get the same rejection as a fabricated quiz result:
+The agent can't forge one via `sahjhan event`, and you don't have to declare anything to get that. The engine's own records are refused there, so it'll get a rejection like the one for a fabricated quiz result:
 
 ```bash
 sahjhan event gate_attestation --field gate_type=command_succeeds --field stdout_hash=abc123 ...
-# error: event type 'gate_attestation' is restricted. Use 'sahjhan authed-event' with a valid proof.
+# error: 'gate_attestation' is the engine's own record, which 'sahjhan transition <command>' writes and 'sahjhan event' cannot.
 ```
 
 This means the ledger has two tiers of evidence, machine-attested (the gate ran, here's the hash), and agent-reported (I reviewed this, trust me), with different confidence levels that auditors can distinguish between.
@@ -418,6 +418,7 @@ This means the ledger has two tiers of evidence, machine-attested (the gate ran,
 | Delete the ledger | Hash chain for deletion. Reset is a real command, but it needs an HMAC proof the agent can't forge. |
 | Fabricate history entries | Every entry is hash-linked. Fabricate one, the chain breaks. |
 | `sahjhan event quiz_passed --field pass=true` | Restricted. Needs HMAC proof the agent can't forge. |
+| `sahjhan event state_transition --field to=done` | Refused. That's the engine's own record, and so are `config_reseal`, `gate_attestation`, and `genesis`. |
 | `sahjhan event finding_deferred --field recorded_by=hook:…` | That's just a field. The entry's own `recorded_by` still says `agent:cli`. |
 | Read the session key to forge proofs | No key on disk. It's in the daemon's memory. `ptrace` blocked. |
 | Write a script that reads the key indirectly | There's nothing to read. The key never touches the filesystem. |

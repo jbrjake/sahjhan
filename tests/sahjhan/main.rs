@@ -43,6 +43,7 @@ mod paths_tests;
 mod query_tests;
 mod registry_tests;
 mod render_filter_tests;
+mod set_completion_tests;
 mod state_machine_tests;
 mod template_security_tests;
 mod template_tests;

@@ -5,10 +5,11 @@
 // ## Index
 // - [cmd-status] cmd_status() — show current state, progress, gate status; --no-gates skips transition gate evaluation
 // - [cmd-set-status] cmd_set_status() — show completion status for a set
-// - [cmd-set-complete] cmd_set_complete() — record member completion (runs gates)
+// - [cmd-set-complete] cmd_set_complete() — complete a member: through its set's `set complete <set>` transition when one is declared, else by recording it
 
 use std::collections::HashMap;
 
+use crate::config::events::SET_MEMBER_COMPLETE;
 use crate::gates::evaluator::{evaluate_gates, GateContext};
 use crate::ledger::registry::LedgerMode;
 use crate::state::machine::StateMachine;
@@ -23,6 +24,7 @@ use super::output::{
     CommandOutput, CommandResult, EventOnlyStatusData, GateResultData, MemberData, SetSummaryData,
     StatusData, TransitionSummaryData,
 };
+use super::transition::cmd_transition;
 
 // ---------------------------------------------------------------------------
 // status
@@ -292,6 +294,12 @@ pub fn cmd_set_status(
 // ---------------------------------------------------------------------------
 
 // [cmd-set-complete]
+/// Complete a member of a set.
+///
+/// When the config declares a transition named `set complete <set>`, this *is*
+/// that transition: its gates run, the machine moves, and the completion is
+/// what the transition records. A set no transition completes is the caller's
+/// to check off, and the completion is recorded as asked.
 pub fn cmd_set_complete(
     config_dir: &str,
     set_name: &str,
@@ -319,6 +327,24 @@ pub fn cmd_set_complete(
     // Validate member exists in set
     if !set_config.values.contains(&member.to_string()) {
         eprintln!("error: unknown member '{}' in set '{}'", member, set_name);
+        return EXIT_USAGE_ERROR;
+    }
+
+    if let Some(command) = config.completion_command(set_name) {
+        return cmd_transition(config_dir, command, &[member.to_string()], targeting);
+    }
+
+    // `restricted` asks for a proof, whichever command would write the row.
+    if config
+        .events
+        .get(SET_MEMBER_COMPLETE)
+        .and_then(|e| e.restricted)
+        == Some(true)
+    {
+        eprintln!(
+            "error: event type '{}' is restricted. Use 'sahjhan authed-event' with a valid proof.",
+            SET_MEMBER_COMPLETE
+        );
         return EXIT_USAGE_ERROR;
     }
 
@@ -353,7 +379,7 @@ pub fn cmd_set_complete(
     fields.insert("member".to_string(), member.to_string());
 
     match machine.record_event(
-        crate::config::events::SET_MEMBER_COMPLETE,
+        SET_MEMBER_COMPLETE,
         fields,
         &crate::provenance::Recorder::AgentCli,
     ) {
@@ -382,7 +408,7 @@ pub fn cmd_set_complete(
                         .unwrap_or(0);
                     match engine.render_triggered(
                         "on_event",
-                        Some(crate::config::events::SET_MEMBER_COMPLETE),
+                        Some(SET_MEMBER_COMPLETE),
                         machine.ledger(),
                         &render_dir,
                         &mut manifest,

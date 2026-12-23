@@ -2253,6 +2253,41 @@ fn test_l8_accepts_the_provenance_a_transition_records() {
 }
 
 #[test]
+fn test_l8_accepts_the_stamp_a_completing_transition_writes() {
+    // `set complete <set>` records the completion with no emit declared, so
+    // nothing in the config but the command's own name says it is a writer.
+    let predicate = "SELECT count(*) > 0 AS result FROM events \
+         WHERE type='set_member_complete' \
+         AND recorded_by='engine:emit:set complete lens'";
+    let events = r#"
+[events.set_member_complete]
+description = "a member was completed"
+fields = [
+    { name = "set", type = "string" },
+    { name = "member", type = "string" },
+]
+"#;
+    let ungated = provenance_fixture(predicate).events(events).lint();
+    assert_eq!(findings_for(&ungated, "L8").len(), 1, "{:?}", ungated);
+
+    let gated = provenance_fixture(predicate)
+        .events(events)
+        .protocol("\n[sets.lens]\ndescription = \"lenses\"\nvalues = [\"component\"]\n")
+        .transitions(
+            r#"
+[[transitions]]
+from = "idle"
+to = "idle"
+command = "set complete lens"
+args = ["lens"]
+gates = []
+"#,
+        )
+        .lint();
+    assert!(findings_for(&gated, "L8").is_empty(), "{:?}", gated);
+}
+
+#[test]
 fn test_l8_knows_the_cli_cannot_write_an_engine_record() {
     // Declaring `gate_attestation` turns its fields into columns; it does not
     // make `sahjhan event` able to write one.

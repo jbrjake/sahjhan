@@ -5,6 +5,7 @@
 // ## Index
 // - TransitionsFile         — top-level wrapper
 // - TransitionConfig        — from, to, command, args (positional params), gates, emits, boundary, integrity
+// - [completed-set]         completed_set() — the set a `set complete <set>` command completes a member of
 // - IntegrityConfig         — per-transition evidence requirements (requires_attestation)
 // - EmitConfig              — event + derivation commands + field templates + the anchor those commands run at
 // - GateConfig              — gate_type + optional intent + nested gates (composite) + flattened params
@@ -16,6 +17,17 @@ use std::collections::HashMap;
 #[derive(Debug, Deserialize)]
 pub struct TransitionsFile {
     pub transitions: Vec<TransitionConfig>,
+}
+
+// [completed-set]
+/// The set whose member a transition named `command` completes, if any.
+///
+/// A transition whose command is `set complete <set>` is how a member of that
+/// set is completed: its first `args` name receives the member, and taking it
+/// records `set_member_complete`. `sahjhan set complete <set> <member>` is that
+/// transition, not a way around it (holtz#ho-esqb98f).
+pub fn completed_set(command: &str) -> Option<&str> {
+    command.strip_prefix("set complete ")
 }
 
 /// A single transition definition.

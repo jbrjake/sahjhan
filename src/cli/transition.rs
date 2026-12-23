@@ -13,11 +13,11 @@
 
 use std::collections::HashMap;
 
-use crate::config::events::{engine_record_writer, EventConfig};
+use crate::config::events::{engine_record_writer, EventConfig, SET_MEMBER_COMPLETE};
 use crate::config::SetConfig;
 use crate::gates::evaluator::{evaluate_gates, GateContext};
 use crate::manifest::lock::ManifestLock;
-use crate::state::machine::StateMachine;
+use crate::state::machine::{completing_member, StateError, StateMachine};
 
 use super::commands::{
     build_state_params, guard_event_only, load_config, load_manifest, lock_manifest,
@@ -188,6 +188,13 @@ pub fn cmd_transition(
     } else {
         println!("{} \u{2192} {}", outcome.from, outcome.to);
     }
+    if let Some((set, member)) = &outcome.completed {
+        let status = machine.set_status(set);
+        println!(
+            "set {}: {} done ({}/{})",
+            set, member, status.completed, status.total
+        );
+    }
 
     EXIT_SUCCESS
 }
@@ -226,6 +233,10 @@ fn report_transition_error(e: crate::state::machine::StateError) -> i32 {
         }
         crate::state::machine::StateError::NoTransition { command, state } => {
             eprintln!("error: no transition '{}' from state '{}'", command, state);
+            EXIT_USAGE_ERROR
+        }
+        e @ (StateError::MemberMissing { .. } | StateError::UnknownMember { .. }) => {
+            eprintln!("error: {}", e);
             EXIT_USAGE_ERROR
         }
         // Blocked, not failed: it did not happen, and running it again checks
@@ -325,6 +336,34 @@ pub fn cmd_gate_check(
     let mut candidate_data: Vec<CandidateData> = Vec::new();
 
     for transition in candidates.iter() {
+        let mut state_params = build_state_params(&config, &transition.to, machine.ledger());
+
+        // Map CLI args into state_params.
+        // - key=value args are inserted directly (override state params)
+        // - Positional args (no '=') are mapped to declared transition.args names
+        let mut positional_idx = 0;
+        for arg in args {
+            if let Some((key, value)) = arg.split_once('=') {
+                state_params.insert(key.to_string(), value.to_string());
+            } else if positional_idx < transition.args.len() {
+                state_params.insert(transition.args[positional_idx].clone(), arg.clone());
+                positional_idx += 1;
+            }
+        }
+
+        // The run refuses a member its set does not have. One left out stays a
+        // dry run of the gates that can be read without it.
+        if let Err(e @ StateError::UnknownMember { .. }) =
+            completing_member(&config, transition, &state_params)
+        {
+            return Box::new(CommandResult::<GateCheckData>::err(
+                "gate_check",
+                EXIT_USAGE_ERROR,
+                "usage_error",
+                e.to_string(),
+            ));
+        }
+
         if transition.gates.is_empty() {
             if would_take.is_none() {
                 would_take = Some(transition.to.clone());
@@ -347,21 +386,6 @@ pub fn cmd_gate_check(
                 return Box::new(CommandResult::ok("gate_check", data));
             }
             continue;
-        }
-
-        let mut state_params = build_state_params(&config, &transition.to, machine.ledger());
-
-        // Map CLI args into state_params.
-        // - key=value args are inserted directly (override state params)
-        // - Positional args (no '=') are mapped to declared transition.args names
-        let mut positional_idx = 0;
-        for arg in args {
-            if let Some((key, value)) = arg.split_once('=') {
-                state_params.insert(key.to_string(), value.to_string());
-            } else if positional_idx < transition.args.len() {
-                state_params.insert(transition.args[positional_idx].clone(), arg.clone());
-                positional_idx += 1;
-            }
         }
 
         let ctx = GateContext {
@@ -679,6 +703,17 @@ pub fn cmd_event(
             fields.insert(key.to_string(), value.to_string());
         } else {
             eprintln!("error: invalid field '{}': expected key=value", f);
+            return EXIT_USAGE_ERROR;
+        }
+    }
+
+    // A set completed by a transition is not completed around it.
+    if event_type == SET_MEMBER_COMPLETE {
+        if let Some(command) = fields.get("set").and_then(|s| config.completion_command(s)) {
+            eprintln!(
+                "error: a transition completes members of this set, with its gates. Use 'sahjhan {} <member>'.",
+                command
+            );
             return EXIT_USAGE_ERROR;
         }
     }

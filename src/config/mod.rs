@@ -4,6 +4,7 @@
 //
 // ## Index
 // - ProtocolConfig          — unified config loaded from protocol directory (includes guards, hooks, monitors)
+// - [completion-command]    ProtocolConfig::completion_command() — the transition command that completes a set's members, if any
 // - [validate]              ProtocolConfig::validate()       — basic structural validation
 // - [validate-deep]         ProtocolConfig::validate_deep()  — file/alias/gate/render/ledger/branching checks
 // - [validate-gate]         ProtocolConfig::validate_gate()  — recursive gate validator (composite + leaf)
@@ -279,6 +280,16 @@ impl ProtocolConfig {
             .map(|(name, _)| name.as_str())
     }
 
+    // [completion-command]
+    /// The transition command that completes members of `set_name`, when the
+    /// config declares one. `None` leaves the set the caller's to check off.
+    pub fn completion_command(&self, set_name: &str) -> Option<&str> {
+        self.transitions
+            .iter()
+            .map(|t| t.command.as_str())
+            .find(|command| transitions::completed_set(command) == Some(set_name))
+    }
+
     /// Validate the loaded config. Returns a list of human-readable error strings.
     ///
     /// Checks:
@@ -354,6 +365,42 @@ impl ProtocolConfig {
                     _ => {}
                 }
             }
+
+            // 3c. A `set complete <set>` transition can complete a member. One
+            // naming no declared set gates nothing: the set its author meant is
+            // left to be checked off with no gate run, and nothing says so.
+            if let Some(set_name) = transitions::completed_set(&t.command) {
+                if !self.sets.contains_key(set_name) {
+                    errors.push(format!(
+                        "transition '{}' completes a member of set '{}', which is not \
+                         declared in protocol.toml (declared: {})",
+                        t.command,
+                        set_name,
+                        self.declared_sets()
+                    ));
+                }
+                if t.args.is_empty() {
+                    errors.push(format!(
+                        "transition '{}' declares no args, so nothing receives the \
+                         member it completes — add args = [\"member\"]",
+                        t.command
+                    ));
+                }
+                if self
+                    .events
+                    .get(events::SET_MEMBER_COMPLETE)
+                    .and_then(|e| e.restricted)
+                    == Some(true)
+                {
+                    errors.push(format!(
+                        "transition '{}' records '{}', which is restricted — restricted \
+                         events require 'authed-event' with an HMAC proof, not a \
+                         transition",
+                        t.command,
+                        events::SET_MEMBER_COMPLETE
+                    ));
+                }
+            }
         }
 
         // 4. Sets referenced in state params exist.
@@ -424,20 +471,13 @@ impl ProtocolConfig {
                 // leniently — validate none of them.
                 if let Some(ref set_name) = field.set {
                     if !self.sets.contains_key(set_name) {
-                        let mut declared: Vec<&str> =
-                            self.sets.keys().map(|s| s.as_str()).collect();
-                        declared.sort_unstable();
                         errors.push(format!(
                             "event '{}' field '{}' names set '{}', which is not declared \
                              in protocol.toml (declared: {})",
                             event_name,
                             field.name,
                             set_name,
-                            if declared.is_empty() {
-                                "none".to_string()
-                            } else {
-                                declared.join(", ")
-                            }
+                            self.declared_sets()
                         ));
                     }
                 }
@@ -486,6 +526,17 @@ impl ProtocolConfig {
         }
 
         errors
+    }
+
+    /// The declared set names, sorted, for an error that names a wrong one.
+    fn declared_sets(&self) -> String {
+        let mut declared: Vec<&str> = self.sets.keys().map(|s| s.as_str()).collect();
+        declared.sort_unstable();
+        if declared.is_empty() {
+            "none".to_string()
+        } else {
+            declared.join(", ")
+        }
     }
 
     /// Recursively check every gate in a tree for a window it cannot express.

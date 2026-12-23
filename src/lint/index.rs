@@ -19,6 +19,8 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+use crate::config::events::SET_MEMBER_COMPLETE;
+use crate::config::transitions::completed_set;
 use crate::config::{GateConfig, ProtocolConfig};
 use crate::provenance::Recorder;
 
@@ -222,10 +224,7 @@ fn collect_refs(
             }
         }
         "set_covered" => {
-            push(
-                param_str("event").unwrap_or(crate::config::events::SET_MEMBER_COMPLETE),
-                true,
-            );
+            push(param_str("event").unwrap_or(SET_MEMBER_COMPLETE), true);
         }
         "no_violations" => {
             push("protocol_violation", false);
@@ -379,7 +378,9 @@ pub fn template_event_mentions(template: &str, config: &ProtocolConfig) -> Vec<S
 /// - `agent:cli` / `authed:cli` — `sahjhan event` records any declared,
 ///   non-restricted event that is not the engine's own record;
 ///   `authed-event` records the restricted ones.
-/// - `engine:emit:<command>` — one per transition that emits the event.
+/// - `engine:emit:<command>` — one per transition that emits the event, and
+///   for `set_member_complete` one per `set complete <set>` transition, which
+///   records it with no emit declared.
 /// - `agent:hook-eval` — one per hook `auto_record` targeting it.
 /// - `hook:<path>` — one per entry in `trusted-callers.toml`. With no manifest
 ///   the daemon authenticates nobody, so what it can stamp is
@@ -435,7 +436,9 @@ pub fn producible_stamps(config: &ProtocolConfig, events: &[String]) -> HashSet<
             out.insert(Recorder::AgentCli.id());
         }
         for t in &config.transitions {
-            if t.emits.iter().any(|e| &e.event == name) {
+            if t.emits.iter().any(|e| &e.event == name)
+                || (name == SET_MEMBER_COMPLETE && completed_set(&t.command).is_some())
+            {
                 out.insert(Recorder::Emit(t.command.clone()).id());
             }
         }

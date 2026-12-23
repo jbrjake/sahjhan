@@ -4,10 +4,11 @@
 //
 // ## Index
 // - StateError               — NoTransition, GateBlocked, AllCandidatesBlocked, Ledger, Serialization, UnknownSet,
-//                              EmitFailed, StateMoved (blocked variants carry the gate's intent for CLI display)
+//                              MemberMissing, UnknownMember, EmitFailed, StateMoved (blocked variants carry the gate's intent for CLI display)
 // - BlockedCandidate         — per-candidate failure detail (target, gate_type, reason, intent)
-// - TransitionOutcome        — result of a successful transition (from, to, attestations)
+// - TransitionOutcome        — result of a successful transition (from, to, attestations, emitted_events, completed)
 // - PreparedTransition       — a candidate whose gates passed and emits resolved, nothing appended yet
+// - [completing-member]      completing_member()       — the (set, member) a `set complete <set>` transition completes; shared with `gate check`
 // - StateMachine             — owns config + ledger, executes transitions
 // - [transition]             transition()              — prepare + commit, for a caller that seals nothing
 // - [prepare-transition]     prepare_transition()      — pick the candidate, run its gates and emit commands; appends nothing
@@ -27,6 +28,7 @@ use thiserror::Error;
 
 use super::sets::{MemberStatus, SetStatus};
 use crate::config::events::{GATE_ATTESTATION, SET_MEMBER_COMPLETE, STATE_TRANSITION};
+use crate::config::transitions::{completed_set, TransitionConfig};
 use crate::config::ProtocolConfig;
 use crate::gates::evaluator::{evaluate_gate, evaluate_gates, GateAttestation, GateContext};
 use crate::ledger::chain::Ledger;
@@ -65,6 +67,17 @@ pub enum StateError {
 
     #[error("unknown set '{0}'")]
     UnknownSet(String),
+
+    #[error("'{command}' completes a member of its set, and none was given — pass it as '{arg}'")]
+    MemberMissing { command: String, arg: String },
+
+    #[error("'{member}' is not a member of set '{set}' ({members})")]
+    UnknownMember {
+        set: String,
+        member: String,
+        /// The set's members, for a message that can be acted on.
+        members: String,
+    },
 
     #[error("transition emit of event '{event}' failed: {reason}")]
     EmitFailed { event: String, reason: String },
@@ -107,6 +120,9 @@ pub struct TransitionOutcome {
     /// order appended. Empty for transitions with no `emits`. Callers use this
     /// to fire `on_event` renders for the emitted events.
     pub emitted_events: Vec<String>,
+    /// The `(set, member)` this transition completed, for one whose command is
+    /// `set complete <set>`.
+    pub completed: Option<(String, String)>,
 }
 
 /// A transition whose gates passed and whose emits resolved, with nothing yet
@@ -123,6 +139,45 @@ pub struct PreparedTransition {
     to: String,
     attestations: Vec<GateAttestation>,
     emits: Vec<(String, BTreeMap<String, String>)>,
+    completed: Option<(String, String)>,
+}
+
+// [completing-member]
+/// The `(set, member)` that `transition` completes, or `None` for a transition
+/// that completes nothing.
+///
+/// The member is whatever the transition's first declared arg was given. A
+/// member outside the set is refused here, because the row would otherwise land
+/// and count towards nothing. `gate check` asks this too, so the dry run does
+/// not call ready what the run refuses.
+pub fn completing_member(
+    config: &ProtocolConfig,
+    transition: &TransitionConfig,
+    state_params: &HashMap<String, String>,
+) -> Result<Option<(String, String)>, StateError> {
+    let Some(set) = completed_set(&transition.command) else {
+        return Ok(None);
+    };
+    let members = &config
+        .sets
+        .get(set)
+        .ok_or_else(|| StateError::UnknownSet(set.to_string()))?
+        .values;
+    let arg = transition.args.first().map_or("member", |a| a.as_str());
+    let member = state_params
+        .get(arg)
+        .ok_or_else(|| StateError::MemberMissing {
+            command: transition.command.clone(),
+            arg: arg.to_string(),
+        })?;
+    if !members.contains(member) {
+        return Err(StateError::UnknownMember {
+            set: set.to_string(),
+            member: member.clone(),
+            members: members.join(", "),
+        });
+    }
+    Ok(Some((set.to_string(), member.clone())))
 }
 
 // ---------------------------------------------------------------------------
@@ -272,6 +327,10 @@ impl StateMachine {
                 }
             }
 
+            // Before the gates: a mistyped member fails them for a reason that
+            // has nothing to do with the typo.
+            let completed = completing_member(&self.config, candidate, &state_params)?;
+
             // Evaluate all gates for this candidate via the evaluator module.
             let ctx = GateContext {
                 ledger: &self.ledger,
@@ -348,6 +407,26 @@ impl StateMachine {
                 pending_emits.push((emit.event.clone(), fields));
             }
 
+            // Taking a `set complete <set>` transition completes the member,
+            // with no emit declared for it. A config that declares one, to put
+            // more on the row, has written the completion itself.
+            if let Some((set, member)) = &completed {
+                let declared = pending_emits.iter().any(|(event, fields)| {
+                    event == SET_MEMBER_COMPLETE
+                        && fields.get("set") == Some(set)
+                        && fields.get("member") == Some(member)
+                });
+                if !declared {
+                    pending_emits.push((
+                        SET_MEMBER_COMPLETE.to_string(),
+                        BTreeMap::from([
+                            ("set".to_string(), set.clone()),
+                            ("member".to_string(), member.clone()),
+                        ]),
+                    ));
+                }
+            }
+
             return Ok(PreparedTransition {
                 command: command.to_string(),
                 from: self.current_state.clone(),
@@ -355,6 +434,7 @@ impl StateMachine {
                 // Collect attestation from passing gates.
                 attestations: results.into_iter().filter_map(|r| r.attestation).collect(),
                 emits: pending_emits,
+                completed,
             });
         }
 
@@ -396,6 +476,7 @@ impl StateMachine {
             to,
             attestations,
             emits,
+            completed,
         } = prepared;
 
         self.reload_ledger()?;
@@ -465,6 +546,7 @@ impl StateMachine {
             to: self.current_state.clone(),
             attestations,
             emitted_events,
+            completed,
         })
     }
 

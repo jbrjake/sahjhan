@@ -314,7 +314,8 @@ enum SetAction {
         /// Set name
         set: String,
     },
-    /// Record member completion (runs gates)
+    /// Complete a member. Runs the gates of the `set complete <set>` transition
+    /// when the config declares one; otherwise records the completion as asked
     Complete {
         /// Set name
         set: String,

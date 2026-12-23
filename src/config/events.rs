@@ -54,7 +54,9 @@ pub fn is_engine_event(event: &str) -> bool {
 /// events.toml declares them, so `restricted` cannot be what covers them.
 ///
 /// The other two engine events are not here because their commands are the
-/// caller's to run, so writing the row by hand gains nothing.
+/// caller's to run, so writing the row by hand gains nothing. That is not true
+/// of `set_member_complete` for a set a transition completes, which only the
+/// config can say: see `ProtocolConfig::completion_command`.
 pub fn engine_record_writer(event: &str) -> Option<&'static str> {
     match event {
         GENESIS => Some("sahjhan init"),

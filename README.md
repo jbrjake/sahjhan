@@ -45,9 +45,9 @@ $ sahjhan transition complete
 working → done (1 rendered)
 
 $ sahjhan log tail 3
-[2026-08-19T20:04:11.948Z] seq=2 type=set_member_complete hash=a3a66ee20e22 {member=tests, set=check}
-[2026-08-19T20:04:11.955Z] seq=3 type=set_member_complete hash=db5df835dd34 {member=lint, set=check}
-[2026-08-19T20:04:11.961Z] seq=4 type=state_transition hash=c56535329cde {command=complete, from=working, to=done}
+[2026-12-23T22:54:58.534Z] seq=2 type=set_member_complete hash=fba8c4d61dfe {member=tests, set=check}
+[2026-12-23T22:54:58.546Z] seq=3 type=set_member_complete hash=4b9c054440f4 {member=lint, set=check}
+[2026-12-23T22:54:58.559Z] seq=4 type=state_transition hash=b5159c585dc9 {command=complete, from=working, to=done}
 ```
 
 ### gating
@@ -83,12 +83,12 @@ $ sahjhan transition complete # only after the code is actually fixed
 working → done (1 rendered)
 
 $ sahjhan log tail 1
-[2026-08-25T18:48:51.613Z] seq=5 type=gate_attestation hash=66bb3c57a2e3 {command=cargo test --quiet, executed_at=2026-08-25T18:48:51.291Z, exit_code=0, gate_type=command_succeeds, stdout_hash=b5632030bc9ded9e8b1e556400bc4f975032d56dd30300982736fe3ed86cba80, transition_command=complete, wall_time_ms=322}
+[2026-12-23T22:54:59.417Z] seq=5 type=gate_attestation hash=604c5302a3ef {command=cargo test --quiet, executed_at=2026-12-23T22:54:59.042Z, exit_code=0, gate_type=command_succeeds, stdout_hash=b5632030bc9ded9e8b1e556400bc4f975032d56dd30300982736fe3ed86cba80, transition_command=complete, wall_time_ms=374, working_dir=/Users/you/proj}
 ```
 
 What lands in the ledger is the timestamped exit code and a SHA-256 of output we know the agent never touched.
 
-*Every terminal transcript in this file is pasted from a real run of the binary at v0.23.0.*
+*Every terminal transcript in this file is pasted from a real run of the binary at v0.29.1.*
 
 ## install
 
@@ -190,7 +190,7 @@ That's the whole protocol the quick-start ran.
 
 ### events
 
-Without `events.toml` any event type is accepted with any fields. With it, fields are validated and become native SQL columns you can query. It only applies to event types you declare, so you can mix and match schematized and unschematized events in your ledger.
+Without `events.toml` any event type is accepted with any fields, apart from the engine's own records like `state_transition`. With it, fields are validated and become native SQL columns you can query. It only applies to event types you declare, so you can mix and match schematized and unschematized events in your ledger.
 
 ```toml
 # enforcement/events.toml
@@ -290,14 +290,15 @@ And `sahjhan mermaid` draws the graph, either as a `stateDiagram-v2` or as ASCII
 ```
 $ sahjhan --config-dir examples/lint-demo mermaid --rendered
 [fix_loop] (initial)
- └─ merge ──▶ [merge_done]
-    │ query
-    ├─ clear ──▶ [awaiting_clear]
-    │  └─ resume ──▶ [fix_loop] (↑ cycle)
-    │     │ ledger_has_event
-    ├─ pause ──▶ [paused]
-    │  └─ resume ──▶ [awaiting_clear] (↑ cycle)
-    └─ ship ──▶ [shipped] (terminal)
+ ├─ merge ──▶ [merge_done]
+ │  │ query
+ │  ├─ clear ──▶ [awaiting_clear]
+ │  │  └─ resume ──▶ [fix_loop] (↑ cycle)
+ │  │     │ ledger_has_event
+ │  ├─ pause ──▶ [paused]
+ │  │  └─ resume ──▶ [awaiting_clear] (↑ cycle)
+ │  └─ ship ──▶ [shipped] (terminal)
+ └─ defer ──▶ [fix_loop] (↑ cycle)
 ```
 
 ## enforcing between transitions
@@ -347,7 +348,7 @@ questions: {"q1":"what does spill_batch_size default to?"} # the quiz can see th
 recorded: quiz_passed # and the quiz script is the trusted-caller reporting the grade to sahjhan
 
 $ sahjhan log tail 1
-[2026-08-19T21:04:43.102Z] seq=1 type=quiz_passed hash=e579285ae4ca {pass=true, score=5/5}
+[2026-12-23T22:55:00.559Z] seq=1 type=quiz_passed hash=fb78b84efe63 {pass=true, score=5/5}
 ```
 
 The agent can read that entry, query it, and see the condition it satisfies. It can't produce the entry itself. It can't call `sign` (the CLI is never a trusted caller, whatever spawned it). It can't modify `quiz.py` (the hash stops matching). It can't drop a new script into the config dir: the bootstrap hook blocks Write and Edit calls there, and a script that gets there through Bash still isn't trusted because it's not in the manifest. And it can't add itself to the manifest, because `trusted-callers.toml` is one of the sealed files, and editing it takes a `reseal`...which takes the key it doesn't have.

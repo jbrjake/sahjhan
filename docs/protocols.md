@@ -270,7 +270,7 @@ trigger = "on_event"
 event_types = ["finding"]
 ```
 
-`on_transition` renders fire on every state change. `on_event` renders fire when the named event types are recorded. Templates are [Tera](https://keats.github.io/tera/) (Jinja2 syntax).
+`on_transition` renders fire on every state change. `on_event` renders fire when the named event types are recorded. Those are the only two triggers, and a config won't load with any other, with an empty `event_types`, or with a key renders don't have. Templates are [Tera](https://keats.github.io/tera/) (Jinja2 syntax).
 
 Templates receive the full event history as `events`, an array of objects with `seq`, `event_type`, `timestamp`, and `fields`, plus `state`, `protocol`, `sets`, `ledger_len`, and `violations`.
 

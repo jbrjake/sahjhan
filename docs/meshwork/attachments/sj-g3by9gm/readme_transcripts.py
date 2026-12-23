@@ -4,12 +4,19 @@
 usage: readme_transcripts.py <binary> <repo> <fresh workdir> <spec.json>
 
 Commands are read out of README.md, not retyped. Each terminal block runs in the
-session its section describes. The output replaces the block's old output whole;
-the author's `# …` annotations and the blank lines between commands stay. What is
-written is a batch_edit.py spec (old block -> new block), never README.md itself.
+session its section describes. The output replaces the block's old output whole.
+What is written is a batch_edit.py spec (old block -> new block), never README.md
+itself.
 
-Exits 1 when a line differs from the README by more than a time, a duration, a
-hash, or the working directory, and prints each such line: that is a change to
+The README is composed to be read, and that composition is the author's:
+
+- JSON is condensed by hand. It is compared as JSON, and while the content still
+  matches, the README's layout is kept exactly.
+- `working_dir` is the placeholder /Users/you/proj, never this run's directory.
+- `# …` annotations and the blank lines between commands stay.
+
+Exits 1 when a line differs from the README by more than a time, a duration or a
+hash, and prints each such line: that is a change to
 read, not only to paste. Trailing spaces, which `query` pads its table with, are
 dropped.
 """
@@ -40,6 +47,16 @@ print("questions:", base64.b64decode(ask({"op": "vault_read", "name": "quiz-bank
 got = ask({"op": "record_event", "event_type": "quiz_passed", "fields": {"score": "5/5", "pass": "true"}})
 print("recorded: quiz_passed" if got["ok"] else got)
 '''
+
+
+PLACEHOLDER_DIR = "/Users/you/proj"
+
+
+def as_json(lines):
+    try:
+        return json.loads("\n".join(lines))
+    except ValueError:
+        return None
 
 
 def sh(cwd, command):
@@ -157,7 +174,8 @@ BLOCKS = [
 def run(cwd, command):
     # The README puts the copy in /tmp; this run keeps it in its own workdir.
     out = sh(cwd, command.replace("/tmp/broken", str(WORK / "broken")))
-    assert not any(str(WORK / "broken") in line for line in out), out
+    out = [re.sub(r"working_dir=[^},]+", f"working_dir={PLACEHOLDER_DIR}", line) for line in out]
+    assert not any(str(WORK) in line for line in out), out
     if command.startswith("cp -r examples/lint-demo"):  # its comment: "reroute paused's `resume` to fix_loop"
         edit(WORK / "broken/transitions.toml", 'from = "paused"\nto = "awaiting_clear"', 'from = "paused"\nto = "fix_loop"')
     return out
@@ -167,8 +185,7 @@ def same_but_for_the_run(old, new):
     def norm(s):
         s = re.sub(r"\d{4}-\d\d-\d\dT[\d:.]+Z", "<time>", s)
         s = re.sub(r"hash=[0-9a-f]{12}\b", "hash=<hash>", s)
-        s = re.sub(r"wall_time_ms=\d+", "wall_time_ms=<n>", s)
-        return re.sub(r"working_dir=[^},]+", "working_dir=<dir>", s)
+        return re.sub(r"wall_time_ms=\d+", "wall_time_ms=<n>", s)
     return norm(old) == norm(new)
 
 
@@ -203,6 +220,8 @@ for _, block in re.findall(r"^```(\w*)\n(.*?)^```$", readme, re.M | re.S):
             new.append(old.pop(0))
         out = run(cwd, command)
         commands += 1
+        if as_json(out) is not None and as_json(out) == as_json(old):
+            out = old  # the same content, in the README's own layout
         for n, line in enumerate(out):
             was = old[n] if n < len(old) else None
             if was is not None and was.startswith(line + " # "):

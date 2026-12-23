@@ -200,7 +200,7 @@ Aliases are shorthand. `sahjhan start` expands to `sahjhan transition start`.
 
 ### events: what may go in the ledger
 
-Without `events.toml`, any event type is accepted with any fields. Declaring a type gets its fields validated at recording time and turned into native Arrow columns for SQL. Undeclared types still pass through unvalidated.
+Without `events.toml`, any event type is accepted with any fields, apart from the engine's own records like `state_transition`. Declaring a type gets its fields validated at recording time and turned into native Arrow columns for SQL. Undeclared types still pass through unvalidated.
 
 ```toml
 # tdd-protocol/events.toml

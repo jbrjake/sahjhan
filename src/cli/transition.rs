@@ -13,7 +13,7 @@
 
 use std::collections::HashMap;
 
-use crate::config::events::EventConfig;
+use crate::config::events::{engine_record_writer, EventConfig};
 use crate::config::SetConfig;
 use crate::gates::evaluator::{evaluate_gates, GateContext};
 use crate::manifest::lock::ManifestLock;
@@ -658,6 +658,16 @@ pub fn cmd_event(
             );
             return EXIT_USAGE_ERROR;
         }
+    }
+
+    // The engine reads its own state and seal out of these rows, and nothing
+    // declares them, so the check above cannot be what stops one.
+    if let Some(writer) = engine_record_writer(event_type) {
+        eprintln!(
+            "error: '{}' is the engine's own record, which '{}' writes and 'sahjhan event' cannot.",
+            event_type, writer
+        );
+        return EXIT_USAGE_ERROR;
     }
 
     let data_dir = resolve_data_dir(&config.paths.data_dir);

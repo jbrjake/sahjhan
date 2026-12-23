@@ -2253,6 +2253,34 @@ fn test_l8_accepts_the_provenance_a_transition_records() {
 }
 
 #[test]
+fn test_l8_knows_the_cli_cannot_write_an_engine_record() {
+    // Declaring `gate_attestation` turns its fields into columns; it does not
+    // make `sahjhan event` able to write one.
+    let f = provenance_fixture(
+        "SELECT count(*) > 0 AS result FROM events \
+         WHERE type='gate_attestation' AND recorded_by='agent:cli'",
+    )
+    .events(
+        r#"
+[events.gate_attestation]
+description = "machine-attested gate evidence"
+fields = [
+    { name = "gate_type", type = "string" },
+]
+"#,
+    );
+    let findings = f.lint();
+    let l8 = findings_for(&findings, "L8");
+    assert_eq!(l8.len(), 1, "expected one L8 finding: {:?}", findings);
+    assert_eq!(l8[0].severity, Severity::Error);
+    assert!(
+        l8[0].message.contains("no writer of gate_attestation"),
+        "{}",
+        l8[0].message
+    );
+}
+
+#[test]
 fn test_l8_does_not_judge_an_import_source() {
     // `import:<path>` names whatever file someone imported. The config cannot
     // know it, so the check has nothing to compare against and says nothing.

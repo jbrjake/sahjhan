@@ -388,6 +388,48 @@ fn test_cli_tamper_detection_blocks_status() {
 }
 
 #[test]
+fn test_cli_a_raw_reseal_cannot_carry_a_tampered_config_past_the_seal() {
+    // The seal in force is the latest `config_reseal` in the ledger. Recording
+    // one by hand, with the hashes of a config not yet edited, and editing
+    // afterwards would hand the agent a reseal with no proof.
+    let dir = setup_sealed_dir();
+    let transitions = dir.path().join("enforcement/transitions.toml");
+    let sealed = std::fs::read_to_string(&transitions).unwrap();
+    let tampered = format!("{}# tampered\n", sealed);
+
+    std::fs::write(&transitions, &tampered).unwrap();
+    let hashes = sahjhan::config::compute_config_seals(&dir.path().join("enforcement"));
+    std::fs::write(&transitions, &sealed).unwrap();
+
+    let mut args = vec![
+        "--config-dir".to_string(),
+        "enforcement".to_string(),
+        "event".to_string(),
+        "config_reseal".to_string(),
+    ];
+    for (key, hash) in &hashes {
+        args.push("--field".to_string());
+        args.push(format!("{}={}", key, hash));
+    }
+    Command::cargo_bin("sahjhan")
+        .unwrap()
+        .args(&args)
+        .current_dir(dir.path())
+        .assert()
+        .code(4) // EXIT_USAGE_ERROR
+        .stderr(predicate::str::contains("sahjhan reseal"));
+
+    std::fs::write(&transitions, &tampered).unwrap();
+    Command::cargo_bin("sahjhan")
+        .unwrap()
+        .args(["--config-dir", "enforcement", "status"])
+        .current_dir(dir.path())
+        .assert()
+        .code(2) // EXIT_INTEGRITY_ERROR
+        .stderr(predicate::str::contains("config integrity violation"));
+}
+
+#[test]
 fn test_cli_tamper_hint_offers_only_what_recovers() {
     // `init` refuses whenever a ledger exists, and `reset` opens the ledger
     // through this same check, so neither recovers from a changed config.

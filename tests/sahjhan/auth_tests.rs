@@ -138,6 +138,71 @@ fn test_event_rejects_restricted_type() {
         .stderr(predicate::str::contains("authed-event"));
 }
 
+/// Entries in the ledger `setup_auth_dir` initialized.
+fn ledger_types(dir: &std::path::Path) -> Vec<String> {
+    let text = std::fs::read_to_string(dir.join("output/.sahjhan/ledger.jsonl")).unwrap();
+    text.lines()
+        .map(|l| {
+            let v: serde_json::Value = serde_json::from_str(l).unwrap();
+            v["type"].as_str().unwrap().to_string()
+        })
+        .collect()
+}
+
+#[test]
+fn test_event_refuses_the_engines_own_records() {
+    // The state, the config seal and an attestation are read straight out of
+    // these rows, so whoever can append one holds what the row stands for. No
+    // events.toml declares them, so `restricted` never covered them.
+    let dir = setup_auth_dir();
+    for (event_type, writer) in [
+        ("genesis", "sahjhan init"),
+        ("state_transition", "sahjhan transition"),
+        ("gate_attestation", "sahjhan transition"),
+        ("config_reseal", "sahjhan reseal"),
+    ] {
+        Command::cargo_bin("sahjhan")
+            .unwrap()
+            .args([
+                "--config-dir",
+                "enforcement",
+                "event",
+                event_type,
+                "--field",
+                "to=anywhere",
+            ])
+            .current_dir(dir.path())
+            .assert()
+            .code(4) // EXIT_USAGE_ERROR
+            .stderr(predicate::str::contains(event_type))
+            .stderr(predicate::str::contains(writer));
+    }
+    assert_eq!(
+        ledger_types(dir.path()),
+        ["genesis"],
+        "a refused event appends nothing"
+    );
+}
+
+#[test]
+fn test_event_still_writes_the_engine_events_that_carry_no_authority() {
+    // `ledger checkpoint` and `set complete` are the agent's to run, so
+    // writing the same row by hand gains it nothing.
+    let dir = setup_auth_dir();
+    for event_type in ["_checkpoint", "set_member_complete"] {
+        Command::cargo_bin("sahjhan")
+            .unwrap()
+            .args(["--config-dir", "enforcement", "event", event_type])
+            .current_dir(dir.path())
+            .assert()
+            .success();
+    }
+    assert_eq!(
+        ledger_types(dir.path()),
+        ["genesis", "_checkpoint", "set_member_complete"]
+    );
+}
+
 #[test]
 fn test_event_allows_unrestricted_type() {
     let dir = setup_auth_dir();

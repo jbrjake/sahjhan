@@ -25,7 +25,7 @@ use crate::provenance::Recorder;
 // The engine's own event vocabulary lives with the rest of the vocabulary, in
 // config::events — the `since` anchor validator needs it too, and one list is
 // the point.
-pub use crate::config::events::{is_engine_event, ENGINE_EVENTS};
+pub use crate::config::events::{engine_record_writer, is_engine_event, ENGINE_EVENTS};
 
 /// Something that can record an event.
 ///
@@ -377,7 +377,8 @@ pub fn template_event_mentions(template: &str, config: &ProtocolConfig) -> Vec<S
 /// because each arm is reachable under different config:
 ///
 /// - `agent:cli` / `authed:cli` — `sahjhan event` records any declared,
-///   non-restricted event; `authed-event` records the restricted ones.
+///   non-restricted event that is not the engine's own record;
+///   `authed-event` records the restricted ones.
 /// - `engine:emit:<command>` — one per transition that emits the event.
 /// - `agent:hook-eval` — one per hook `auto_record` targeting it.
 /// - `hook:<path>` — one per entry in `trusted-callers.toml`. With no manifest
@@ -430,7 +431,7 @@ pub fn producible_stamps(config: &ProtocolConfig, events: &[String]) -> HashSet<
         };
         if event.restricted == Some(true) {
             out.insert(Recorder::AuthedCli.id());
-        } else {
+        } else if engine_record_writer(name).is_none() {
             out.insert(Recorder::AgentCli.id());
         }
         for t in &config.transitions {

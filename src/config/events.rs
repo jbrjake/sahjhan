@@ -10,6 +10,7 @@
 // - GENESIS … CONFIG_RESEAL — each engine event type, named once for its writer, its readers and the list
 // - ENGINE_EVENTS           — event types the engine itself writes; part of the vocabulary without being declared
 // - is_engine_event()       — whether an event type is one of those
+// - engine_record_writer()  — for one only the engine may write, the command that writes it
 
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -42,6 +43,25 @@ pub const ENGINE_EVENTS: &[&str] = &[
 /// Whether `event` is written by the engine itself.
 pub fn is_engine_event(event: &str) -> bool {
     ENGINE_EVENTS.contains(&event)
+}
+
+/// The command that writes `event`, when `event` is one only the engine may
+/// write; `None` for every type `sahjhan event` can record.
+///
+/// The current state, the config seal and an attestation are read straight out
+/// of these rows, so a caller who could append one would hold what the row
+/// stands for: a state no gate let it into, or a reseal with no proof. No
+/// events.toml declares them, so `restricted` cannot be what covers them.
+///
+/// The other two engine events are not here because their commands are the
+/// caller's to run, so writing the row by hand gains nothing.
+pub fn engine_record_writer(event: &str) -> Option<&'static str> {
+    match event {
+        GENESIS => Some("sahjhan init"),
+        STATE_TRANSITION | GATE_ATTESTATION => Some("sahjhan transition <command>"),
+        CONFIG_RESEAL => Some("sahjhan reseal"),
+        _ => None,
+    }
 }
 
 /// Wrapper for the full events.toml file.

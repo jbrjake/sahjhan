@@ -6,7 +6,7 @@ seq: 10
 docs:
   - docs/hardening.md#what-the-agent-tries-and-what-happens
 verify: run cargo test target=sahjhan event_refuses_the_engines_own_records
-status: open
+status: done
 created: 2026-12-23T20:18Z
 ---
 Found while reproducing holtz#ho-esqb98f, on the released 0.29.0 binary.
@@ -44,3 +44,5 @@ Downstream: 17 places in holtz's tests seed a state with
 
 ## log
 - 2026-12-23T20:18Z created
+- 2026-12-23T20:18Z open→doing — claimed by claude (4f353f17-4cce-4675-ac7a-35b900f4da97)
+- 2026-12-23T20:20Z doing→done — verify exit 0 @ 0ef2964+7

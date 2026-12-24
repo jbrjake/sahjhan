@@ -1622,6 +1622,52 @@ fn test_ledger_import_from_stdin() {
 }
 
 #[test]
+fn a_failed_create_or_import_takes_back_its_file() {
+    // Both write the ledger file before registering it. One left behind makes
+    // the retry `File exists`, with the mistake that caused it fixed.
+    let dir = setup_initialized_dir();
+    let ledger = |args: &[&str], stdin: &str| {
+        Command::cargo_bin("sahjhan")
+            .unwrap()
+            .args(["--config-dir", "enforcement", "ledger"])
+            .args(args)
+            .write_stdin(stdin.to_string())
+            .current_dir(dir.path())
+            .assert()
+    };
+    let note = "{\"type\":\"note\"}\n";
+    let cut_short = "{\"type\":\"note\"}\nnot json\n";
+
+    // (command, name that fails, stdin that fails, exit code, name for the retry)
+    let failures = [
+        ("create", "default", "", 3, "made"),
+        ("import", "default", note, 3, "brought"),
+        ("import", "parsed", cut_short, 2, "parsed"),
+    ];
+    for (i, (command, name, stdin, code, retry)) in failures.into_iter().enumerate() {
+        let path = format!("side-{}.jsonl", i);
+        ledger(&[command, "--name", name, "--path", &path], stdin).code(code);
+        assert!(
+            !dir.path().join(&path).exists(),
+            "ledger {} --name {} failed and left {}",
+            command,
+            name,
+            path
+        );
+        let good = if command == "import" { note } else { "" };
+        ledger(&[command, "--name", retry, "--path", &path], good).success();
+    }
+
+    // A file that was already there is not this command's to take back.
+    let kept = dir.path().join("kept.jsonl");
+    std::fs::write(&kept, "someone else's\n").unwrap();
+    for (command, name) in [("create", "new"), ("create", "default"), ("import", "new")] {
+        ledger(&[command, "--name", name, "--path", "kept.jsonl"], note).code(2);
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), "someone else's\n");
+    }
+}
+
+#[test]
 fn test_ledger_remove_nonexistent() {
     let dir = setup_initialized_dir();
 

@@ -4,6 +4,7 @@
 //
 // ## Index
 // - [cmd-ledger-create] cmd_ledger_create() — register and initialize a new named ledger (direct or template-based), sealed to its config; supports --activate
+// - [register-new-ledger] register_new_ledger() — register the file a create or import just wrote, or take it back
 // - [cmd-ledger-list] cmd_ledger_list() — list registered ledgers
 // - [cmd-ledger-remove] cmd_ledger_remove() — remove a ledger from the registry
 // - [cmd-ledger-verify] cmd_ledger_verify() — verify hash chain integrity of a ledger; warns when its config is off its seal, or it has none
@@ -167,26 +168,16 @@ pub fn cmd_ledger_create(
         }
     }
 
-    // Register in the registry
-    let reg_path = registry_path_from_config(&config);
-    let mut registry = match LedgerRegistry::new(&reg_path) {
-        Ok(r) => r,
-        Err(e) => {
-            eprintln!("error: cannot load registry: {}", e);
-            return EXIT_CONFIG_ERROR;
-        }
-    };
-
-    let registry_stored_path = compute_registry_path(&ledger_file, &data_dir);
-    if let Err(e) = registry.create_with_template(
+    if let Err((code, msg)) = register_new_ledger(
+        &data_dir,
+        &ledger_file,
         &ledger_name,
-        &registry_stored_path,
         mode,
         tmpl_name.as_deref(),
         tmpl_id.as_deref(),
     ) {
-        eprintln!("error: cannot register ledger: {}", e);
-        return EXIT_CONFIG_ERROR;
+        eprintln!("{}", msg);
+        return code;
     }
 
     println!("created: {}", ledger_name);
@@ -200,6 +191,32 @@ pub fn cmd_ledger_create(
     }
 
     EXIT_SUCCESS
+}
+
+// [register-new-ledger]
+/// Register `ledger_file`, which the calling command has just created, or take
+/// the file back. Left behind, it would refuse the retry with `File exists`
+/// after the name that was taken is changed.
+fn register_new_ledger(
+    data_dir: &Path,
+    ledger_file: &Path,
+    name: &str,
+    mode: LedgerMode,
+    template: Option<&str>,
+    instance_id: Option<&str>,
+) -> Result<(), (i32, String)> {
+    let stored_path = compute_registry_path(ledger_file, data_dir);
+    let registered = LedgerRegistry::new(&data_dir.join("ledgers.toml"))
+        .map_err(|e| format!("error: cannot load registry: {}", e))
+        .and_then(|mut registry| {
+            registry
+                .create_with_template(name, &stored_path, mode, template, instance_id)
+                .map_err(|e| format!("error: cannot register ledger: {}", e))
+        });
+    registered.map_err(|msg| {
+        let _ = std::fs::remove_file(ledger_file);
+        (EXIT_CONFIG_ERROR, msg)
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -517,20 +534,16 @@ pub fn cmd_ledger_import(config_dir: &str, name: &str, path: &str) -> i32 {
         }
     }
 
-    // Register in the registry
-    let reg_path = registry_path_from_config(&config);
-    let mut registry = match LedgerRegistry::new(&reg_path) {
-        Ok(r) => r,
-        Err(e) => {
-            eprintln!("error: cannot load registry: {}", e);
-            return EXIT_CONFIG_ERROR;
-        }
-    };
-
-    let registry_stored_path = compute_registry_path(&ledger_file, &data_dir);
-    if let Err(e) = registry.create(name, &registry_stored_path, LedgerMode::EventOnly) {
-        eprintln!("error: cannot register ledger: {}", e);
-        return EXIT_CONFIG_ERROR;
+    if let Err((code, msg)) = register_new_ledger(
+        &data_dir,
+        &ledger_file,
+        name,
+        LedgerMode::EventOnly,
+        None,
+        None,
+    ) {
+        eprintln!("{}", msg);
+        return code;
     }
 
     println!("imported: {}", name);

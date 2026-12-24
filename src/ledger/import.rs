@@ -3,7 +3,8 @@
 // Import bare JSONL events into a hash-chained ledger.
 //
 // ## Index
-// - [import-jsonl]           import_jsonl()  — wrap bare JSONL in hash-chained ledger
+// - [import-jsonl]           import_jsonl()  — wrap bare JSONL in hash-chained ledger, or leave no file
+// - [append-rows]            append_rows()   — one ledger entry per JSONL line
 
 use std::collections::BTreeMap;
 use std::io::BufRead;
@@ -24,6 +25,9 @@ use super::entry::LedgerError;
 /// entry followed by one entry per imported event, each recorded as
 /// `import:<source>`. It carries no config seal: the rows were written under
 /// rules this engine never saw, so there is no config to hold them to.
+///
+/// A line that cannot be imported fails the whole import, which takes back the
+/// file it started: the retry needs the path.
 pub fn import_jsonl(
     reader: &mut dyn BufRead,
     output_path: &Path,
@@ -38,6 +42,22 @@ pub fn import_jsonl(
     let recorder = crate::provenance::Recorder::Import(source.to_string());
     let mut ledger = Ledger::init(output_path, protocol_name, protocol_version)?;
 
+    // `init` refuses a file that is already there, so this one is ours.
+    let appended = append_rows(reader, &mut ledger, &recorder);
+    if appended.is_err() {
+        let _ = std::fs::remove_file(output_path);
+    }
+    appended
+}
+
+// [append-rows]
+/// Append one entry per JSONL line of `reader`, stopping at the first line
+/// that is not an event.
+fn append_rows(
+    reader: &mut dyn BufRead,
+    ledger: &mut Ledger,
+    recorder: &crate::provenance::Recorder,
+) -> Result<(), LedgerError> {
     let mut line_buf = String::new();
     loop {
         line_buf.clear();
@@ -88,8 +108,8 @@ pub fn import_jsonl(
         let ts_opt = obj.get("ts").and_then(|v| v.as_str()).map(String::from);
 
         match ts_opt {
-            Some(ts) => ledger.append_with_ts(event_type, fields, ts, &recorder)?,
-            None => ledger.append(event_type, fields, &recorder)?,
+            Some(ts) => ledger.append_with_ts(event_type, fields, ts, recorder)?,
+            None => ledger.append(event_type, fields, recorder)?,
         }
     }
 

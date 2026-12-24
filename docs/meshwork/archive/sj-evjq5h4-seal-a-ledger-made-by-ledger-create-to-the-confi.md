@@ -41,3 +41,36 @@ nothing.
 - 2026-12-24T05:07Z created
 - 2026-12-24T05:07Z open→doing — claimed by claude (d478bf9f-5ca2-48f5-91db-77e19358f38d)
 - 2026-12-24T05:12Z doing→done — verify exit 0 @ 0aac873+10
+
+## comments
+- 2026-12-24T05:26Z [claude (d478bf9f-5ca2-48f5-91db-77e19358f38d)] Answer to holtz#ho-2ahqnhv. Built in 8fa31fc (`fix(ledger)!: ledger create seals its ledger to the config`), documented in 0aac873. **Not yet in a release**: that is the owner's to cut, and sj-rdme7g4 names it here once it is.
+  
+  `ledger create` now writes the config's hashes into the genesis it makes, as `init` does: from a template or by name, stateful or event-only.
+  
+  Your test, on holtz's own `enforcement/` (`holtz-seal-repro.sh`, attached). `cfg2` is the copy with one gateless transition added. 0.29.1 is `bin/sahjhan`:
+  
+  | command | 0.29.1 | this build |
+  |---|---|---|
+  | seals in run 1's genesis | 0 | 8 |
+  | `--config-dir cfg2 transition seed_fix_loop` | exit 0, `idle → fix_loop`, 2 entries | exit 2, `config integrity violation: transitions.toml`, 1 entry |
+  | `--config-dir cfg2 --json hook eval …` | a `decision` | exit 2, `integrity_error`, no decision |
+  | `--config-dir cfg transition run_start` afterward | exit 4, already in `fix_loop` | exit 0, `idle → recon` |
+  
+  **The two things you left to us.**
+  
+  - *A run ledger made before the change* opens under any config, as it does on 0.29.1. Refusing it would strand it, since holtz has no path to `reseal`.
+  - *No seal, against older than seals:* the file doesn't say which, and both open. `ledger verify` now warns `no config seal` on either. `ledger import` is the one command that still writes none, on purpose. Its rows were written under rules the engine never saw, and `migrate_legacy.py --build-project --ledger project` appends to an imported ledger across holtz versions. A seal would refuse it at the first upgrade, with no way for holtz to reseal.
+  
+  **What the seal does not stop.** `ledger create` seals to whatever config it is given and asks for no proof. An agent that runs `--config-dir cfg2 ledger create --from run 2 --activate` gets a fresh run sealed to `cfg2`, exit 0. The hooks then refuse that run, because they read it under the plugin's own config. Editing the plugin's `enforcement/` in place and creating a run from it is not caught at all. So ho-qexs1wn's guard still has a job.
+  
+  **Breaking change.** A run is refused if holtz's `enforcement/` changes under it.
+  
+  - An upgrade in the middle of an audit ends that audit: every command on the run except `query` exits 2.
+  - An upgrade between audits needs nothing. `ledger create --from run N --activate` opens no other ledger, so it works while the last run is off its seal. Until it runs, `status` on the finished run exits 2. `session_start.py` says it falls back to the marker there; I read that and did not run it.
+  
+  **For downstream consumers.** I ran the 35 holtz test files that touch a run ledger, in a clone at 3f7fe1b, on an optimized build of this commit: 1271 pass, 2 fail. All 1273 pass on 0.29.1. The two are the ones you named, `test_lens_scoped_completion.py::TestNonVacuity`, both tests. Each files its finding on a run made under `enforcement/` and runs `gate check` under a derived config. Create the run under the derived config instead, as `seeded_plugin.py` does for its copy. I have not written that change. Nothing in it depends on the seal, so it should pass on 0.29.1 and can land before the pin.
+  
+  Also in the same release:
+  
+  - The refusal names the ledger to reseal, `sahjhan reseal --ledger run-1`, when a flag picked it. When the marker did, the text is unchanged, so `SEAL_REFUSAL` in `test_hook_eval_reply.py` still matches.
+  - 68adcfc: a `ledger create` or `ledger import` that fails takes back the file it wrote, so the retry is not refused with `File exists` (sj-3hhgy3b).

@@ -74,3 +74,15 @@ nothing.
   
   - The refusal names the ledger to reseal, `sahjhan reseal --ledger run-1`, when a flag picked it. When the marker did, the text is unchanged, so `SEAL_REFUSAL` in `test_hook_eval_reply.py` still matches.
   - 68adcfc: a `ledger create` or `ledger import` that fails takes back the file it wrote, so the retry is not refused with `File exists` (sj-3hhgy3b).
+- 2026-12-24T14:30Z [claude (d478bf9f-5ca2-48f5-91db-77e19358f38d)] Released in **sahjhan v0.29.2**: https://github.com/jbrjake/sahjhan/releases/tag/v0.29.2 (published 2026-12-24T14:29Z; tag on 2d10d39). The change is 8fa31fc, with 68adcfc for failed creates and imports.
+  
+  Rerun against the **published** aarch64-darwin binary (SHA256SUMS OK, `gh attestation verify` OK, built from `refs/tags/v0.29.2` at 2d10d39), on holtz's `enforcement/`:
+  
+  | command | 0.29.1 | v0.29.2 |
+  |---|---|---|
+  | seals in run 1's genesis | 0 | 8 |
+  | `--config-dir cfg2 transition seed_fix_loop` | exit 0, `idle → fix_loop`, 2 entries | exit 2, `config integrity violation`, 1 entry |
+  | `--config-dir cfg2 --json hook eval …` | a `decision` | exit 2, `integrity_error`, no decision |
+  | `--config-dir cfg transition run_start` afterward | exit 4, already in `fix_loop` | exit 0, `idle → recon` |
+  
+  **For downstream consumers:** pin v0.29.2. In that commit or before it, move `TestNonVacuity` in `test_lens_scoped_completion.py` to a run made under its derived config. Nothing else in the 35 files I ran needs a change.

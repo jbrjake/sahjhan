@@ -343,7 +343,7 @@ So the ledger can't be edited. The hash chain works. Restricted events need a pr
 
 Everything except the TOML config files. You know, the ones that define every gate, every transition, every rule. `transitions.toml` is just a text file sitting in a directory the agent can write to. Remove a gate, lower a threshold, add `gates = []` to the one transition that matters, and Sahjhan's hardened ledger will faithfully enforce your gutted protocol.
 
-To mitigate this, on `sahjhan init`, Sahjhan SHA-256 hashes all eight sealed config files (the five protocol files, `hooks.toml`, `vault.toml`, and `trusted-callers.toml`) and stores those hashes in the genesis ledger entry. Every command that opens the ledger re-hashes and compares (commands that don't, like `validate`, `lint`, and `daemon start`, skip the check). If one byte's different Sahjhan won't run:
+To mitigate this, `sahjhan init` and `sahjhan ledger create` SHA-256 hash all eight sealed config files (the five protocol files, `hooks.toml`, `vault.toml`, and `trusted-callers.toml`) and store those hashes in the new ledger's genesis entry. Every command that opens the ledger re-hashes and compares (commands that don't, like `validate`, `lint`, and `daemon start`, skip the check, and so does `query`). If one byte's different Sahjhan won't run:
 
 ```
 error: config integrity violation:
@@ -371,6 +371,12 @@ error: caller not authenticated
 ```
 
 There's no `reseal` op on the wire to use instead, and the same goes for `reset`. Both are reachable only through the CLI, so do your resealing while caller auth is off and turn it on once the protocol has stopped changing.
+
+Each ledger has its own seal, and `reseal` updates one of them: the active ledger, or the one `--ledger` names. When a command is refused, the error prints the `reseal` that reaches the ledger it was refused on.
+
+If the config changed between runs, you don't need a `reseal` at all. `ledger create` seals the new run to the config as it is now, even while the last run is off its seal. The last run stays sealed to the rules it ran under, and `query` still reads it.
+
+`ledger import` writes no seal. Its rows were written somewhere else, under rules Sahjhan never saw, so there's no config to hold them to. A ledger that `ledger create` made in v0.29.1 or earlier has none either. Both open under any config. `ledger verify` warns when a ledger has no seal, and `reseal` gives it one.
 
 ## Gate attestation
 
@@ -425,7 +431,7 @@ This means the ledger has two tiers of evidence, machine-attested (the gate ran,
 | Write a script that reads the key indirectly | There's nothing to read. The key never touches the filesystem. |
 | Call `sahjhan sign` directly from Bash | With caller auth configured, the CLI can never authenticate, whatever spawned it. Rejected. |
 | Modify a trusted hook to leak the proof | Hash won't match the manifest. Rejected. |
-| Edit `transitions.toml` to remove gates | Config sealed at init. One byte different, Sahjhan won't run. |
+| Edit `transitions.toml` to remove gates | Config sealed when the ledger was made. One byte different, Sahjhan won't run. |
 | Kill the daemon to extract secrets | Secrets vanish from memory. Denial of service, not exfiltration. |
 | `sleep 65 && check_convergence` | Been there. Use evidence gates. |
 | Reach the daemon socket at all, sandboxed | The sandbox blocks the connection; an armed daemon refuses to serve an unsandboxed session either way. |
@@ -437,5 +443,7 @@ This means the ledger has two tiers of evidence, machine-attested (the gate ran,
 Sahjhan is not a sandbox. The agent runs as you, with your filesystem and your network, and the threat model is an agent taking the cheap way out rather than an attacker with a budget and a plan. The daemon raises the cost of extracting a key from "four lines of Python" to something meaningfully harder; the actual wall, when you need one, is the OS sandbox the fuse insists on. Anything that can attach to your session unsandboxed can do what you can do.
 
 The seal covers eight config files. A gate that shells out to `scripts/check.py` is trusting a script outside the seal unless you also put it under `paths.managed` and let the manifest track it.
+
+The seal holds a ledger to the config it was made under. It can't tell you that config was the right one. An agent that guts `transitions.toml` and then runs `ledger create` gets a new, empty ledger sealed to the gutted rules. The ledgers already there still refuse, and the new one's genesis entry carries hashes that won't match theirs, but nothing stops the command. Keep the config where the agent can't write it.
 
 The perimeter of managed paths, write guards, and stop hooks depends on the harness actually calling the hooks. The ledger, the seal, and the gates don't rely on hooks.

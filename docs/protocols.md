@@ -13,7 +13,7 @@ A protocol is a directory of TOML files, passed to the binary with `--config-dir
 | `vault.toml` | no | state-gated access to daemon vault keys — see [hardening.md](hardening.md#state-gated-vault-keys) |
 | `trusted-callers.toml` | no | which scripts may authenticate to the daemon — see [hardening.md](hardening.md#the-daemon) |
 
-All eight are SHA-256 sealed into the genesis ledger entry at `init`, whether or not they exist.
+All eight are SHA-256 sealed into a ledger's genesis entry by `init` and `ledger create`, whether or not they exist.
 
 [`examples/minimal`](../examples/minimal) is the smallest working protocol, and the README's quick-start runs it. 
 

@@ -45,6 +45,8 @@ Stateful ledgers are bound to the state machine; event-only ledgers just accumul
 
 Every append seals the ledger it grew in the manifest, so `manifest verify` catches a named ledger cut short by its last entries, which the chain alone cannot. A ledger outside every managed path isn't the manifest's to seal, and appends to it leave it untracked.
 
+`ledger create` also seals the new ledger to the config it's made under, the way `init` does. Change a config file afterward and commands on that ledger are refused until you restore the file or `reseal`. A ledger that outlives config changes, like `project` above, needs its own `sahjhan reseal --ledger project` after each one. An imported ledger has no config seal. The details are in [hardening.md](hardening.md#config-integrity).
+
 `sahjhan ledger list` shows what's registered, `ledger verify` re-checks a chain, `ledger remove` unregisters without deleting the file, and `ledger import` wraps bare JSONL from stdin in a hash-chained ledger.
 
 ## templates

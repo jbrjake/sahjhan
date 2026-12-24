@@ -58,7 +58,7 @@ sahjhan ledger create --name <n> --path <p> [--mode stateful|event-only] [--acti
 sahjhan ledger create --from <template> <instance_id> [--activate]
 sahjhan ledger list                       Show registered ledgers
 sahjhan ledger remove --name <n>          Unregister (the file stays)
-sahjhan ledger verify [--name <n>]        Validate chain integrity
+sahjhan ledger verify [--name <n>]        Validate chain integrity; warn on a broken or missing config seal
 sahjhan ledger checkpoint [--name <n>]    Write a checkpoint event
 sahjhan ledger import --name <n> --path <p>    Import bare JSONL from stdin
 sahjhan ledger activate <name>            Set the active-ledger marker
@@ -77,7 +77,7 @@ sahjhan daemon status                     Query daemon health
 sahjhan sign --event-type <type> [--field K=V]        Get an HMAC proof
 sahjhan verify --event-type <type> --proof <HMAC> [--field K=V]
 sahjhan authed-event <type> --proof <HMAC> [--field K=V]   Record a restricted event
-sahjhan reseal --proof <HMAC>             Re-seal config hashes after a legitimate change
+sahjhan reseal --proof <HMAC>             Re-seal the active ledger after a legitimate config change (--ledger <n> for another)
 
 sahjhan vault store --name <n> --file <f>  Store file contents in daemon memory
 sahjhan vault read --name <n>              Retrieve it

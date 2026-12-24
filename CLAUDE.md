@@ -60,7 +60,8 @@ None is skipped, shortened, or swapped for something that seems equivalent.
 1. **Pre-flight, mirroring what CI gates on, toolchain included.** CI
    installs the latest `stable`, and this machine's default lags it.
    `rustup check` names the current stable (`rustup toolchain install
-   <version>` if it is missing). Run `cargo fmt --all -- --check`,
+   <version> -c rustfmt -c clippy` if it is missing; without the `-c`s the
+   minimal profile brings neither). Run `cargo fmt --all -- --check`,
    `cargo clippy --all-targets -- -D warnings` and `cargo test` as
    `cargo +<that version> …`, keeping each run's full output in a file.
 2. **Notes from the range, before the version.** Draft them from

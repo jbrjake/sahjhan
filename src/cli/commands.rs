@@ -13,6 +13,7 @@
 // - [manifest-path] manifest_path() — canonical manifest file path
 // - [open-ledger] open_ledger() — open ledger from data_dir
 // - [seal-refusal] seal_refusal() — config-off-its-seal error, naming reseal or restoring the files; every refusing command uses it
+// - [reseal-command] reseal_command() — the `sahjhan reseal` that reaches the ledger the flags picked
 // - [lock-manifest] lock_manifest() — exclusive manifest lock on data_dir, for a writer
 // - [lock-manifest-shared] lock_manifest_shared() — shared manifest lock, for a reader
 // - [load-manifest] load_manifest() — load the manifest the held lock covers
@@ -148,11 +149,17 @@ pub(crate) fn manifest_path(data_dir: &Path) -> PathBuf {
 
 // [open-ledger]
 pub(crate) fn open_ledger(data_dir: &Path, config_dir: &Path) -> Result<Ledger, (i32, String)> {
-    let ledger = Ledger::open(&ledger_path(data_dir))
+    let path = ledger_path(data_dir);
+    let ledger = Ledger::open(&path)
         .map_err(|e| (EXIT_INTEGRITY_ERROR, format!("Cannot open ledger: {}", e)))?;
+    // Named by path: this is the default ledger whatever the marker says.
+    let targeting = LedgerTargeting {
+        ledger_name: None,
+        ledger_path: Some(path.display().to_string()),
+    };
     ledger
         .verify_config_seal(config_dir)
-        .map_err(seal_refusal)?;
+        .map_err(|e| seal_refusal(e, &targeting))?;
     Ok(ledger)
 }
 
@@ -162,15 +169,31 @@ pub(crate) fn open_ledger(data_dir: &Path, config_dir: &Path) -> Result<Ledger, 
 /// this check. `init` refuses whenever a ledger exists, and `reset` opens the
 /// ledger through this check, so neither is offered. Every command that
 /// refuses on a broken seal answers with this, including `ledger checkpoint`,
-/// which opens its ledger itself.
-pub(crate) fn seal_refusal(e: crate::ledger::entry::LedgerError) -> (i32, String) {
+/// which opens its ledger itself. `targeting` is what picks the refused ledger.
+pub(crate) fn seal_refusal(
+    e: crate::ledger::entry::LedgerError,
+    targeting: &LedgerTargeting,
+) -> (i32, String) {
     (
         EXIT_INTEGRITY_ERROR,
         format!(
-            "{}\n\nRun 'sahjhan reseal' with a valid session key to update the seal,\nor restore the files above to their sealed contents.",
-            e
+            "{}\n\nRun '{}' with a valid session key to update the seal,\nor restore the files above to their sealed contents.",
+            e,
+            reseal_command(targeting)
         ),
     )
+}
+
+// [reseal-command]
+/// The `reseal` that reaches the ledger `targeting` picks. Every ledger has a
+/// seal of its own and `reseal` updates one, so a hint that left the flag off
+/// would reseal the active ledger and leave the refused one refused.
+pub(crate) fn reseal_command(targeting: &LedgerTargeting) -> String {
+    match (&targeting.ledger_path, &targeting.ledger_name) {
+        (Some(path), _) => format!("sahjhan reseal --ledger-path {}", path),
+        (None, Some(name)) => format!("sahjhan reseal --ledger {}", name),
+        (None, None) => "sahjhan reseal".to_string(),
+    }
 }
 
 // [lock-manifest]
@@ -423,7 +446,7 @@ pub(crate) fn open_targeted_ledger(
         .map_err(|e| (EXIT_INTEGRITY_ERROR, format!("Cannot open ledger: {}", e)))?;
     ledger
         .verify_config_seal(config_dir)
-        .map_err(seal_refusal)?;
+        .map_err(|e| seal_refusal(e, targeting))?;
     Ok((ledger, target))
 }
 

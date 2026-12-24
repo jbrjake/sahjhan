@@ -293,21 +293,21 @@ Config-only analysis: no ledger is opened, no gate command runs. Answers "is thi
 | Concept | File | Anchor/Item | Purpose |
 |---------|------|-------------|---------|
 | Ledger struct | `ledger/chain.rs` | `Ledger` | Open, append, reload, verify, tail |
-| Ledger init | `ledger/chain.rs` | `[ledger-init]` | Create new ledger with genesis entry |
+| Ledger init | `ledger/chain.rs` | `[ledger-init]` | Create a ledger with no config seal — what `ledger import` makes, and nothing else outside the tests |
 | Ledger open | `ledger/chain.rs` | `[ledger-open]` | Open existing ledger file |
 | Ledger append | `ledger/chain.rs` | `[ledger-append]` | Append hash-chained entry; **requires** a `Recorder` (#50) |
 | Ledger reload | `ledger/chain.rs` | `[ledger-reload]` | Re-read from disk (stale chain fix) |
 | Ledger verify | `ledger/chain.rs` | `[ledger-verify]` | Verify hash chain integrity |
 | Entry struct | `ledger/entry.rs` | `LedgerEntry` | seq, ts, event_type, recorded_by, fields, hash, prev_hash |
 | Entry errors | `ledger/entry.rs` | `LedgerError` | Io, Parse, Integrity, etc. |
-| Import | `ledger/import.rs` | `[import-jsonl]` | Wrap bare JSONL in hash-chained ledger |
+| Import | `ledger/import.rs` | `[import-jsonl]` | Wrap bare JSONL in hash-chained ledger; no config seal, since its rows were written under rules the engine never saw |
 | Registry | `ledger/registry.rs` | `LedgerRegistry` | Multi-ledger name→path mapping |
 | Registry entry | `ledger/registry.rs` | `LedgerRegistryEntry` | name, path, mode, created, template, instance_id |
 | Ledger mode | `ledger/registry.rs` | `LedgerMode` | Full vs EventOnly |
 | Register with template | `ledger/registry.rs` | `create_with_template` | Register ledger with template + instance_id metadata |
 | Template query | `ledger/registry.rs` | `resolve_by_template` | Find all entries for a given template name |
-| Config seal init | `ledger/chain.rs` | `init_with_seals` | Create genesis with config integrity seals |
-| Find effective seal | `ledger/chain.rs` | `[find-effective-seal]` | Most recent config_reseal or genesis seals |
+| Config seal init | `ledger/chain.rs` | `init_with_seals` | Create genesis with config integrity seals — `init`, `reset` and `ledger create` (holtz#ho-2ahqnhv) |
+| Find effective seal | `ledger/chain.rs` | `[find-effective-seal]` | Most recent config_reseal or genesis seals; `None` for a ledger with neither, which opens under any config |
 | Verify config seal | `ledger/chain.rs` | `[verify-config-seal]` | Verify config files match sealed hashes |
 | Config integrity error | `ledger/entry.rs` | `ConfigIntegrityViolation` | Error when config files don't match seal |
 
@@ -482,7 +482,7 @@ current directory. Reach for this module before writing
 | Alias resolution | `cli/aliases.rs` | `[resolve-alias]`, `[expand-alias]` | Rewrite CLI args via protocol aliases; keys may name several words (`"defer low"`), widest key wins, a flag ends the key |
 | JSON output types | `cli/output.rs` | `CommandOutput`, `CommandResult<T>`, data structs | Structured output with JSON envelope (`schema_version: 1`) |
 | Gate failure line | `cli/output.rs` | `[gate-failure-line]` | `<type>: <reason> — <intent>` for a blocked gate; the intent stays on the headline so a command gate's attached output tail follows it rather than swallowing it. Used by `transition`, `batch`, `status`, `gate check` |
-| Shared helpers | `cli/commands.rs` | (see file index) | Exit codes, ledger targeting, config loading, active-ledger marker, `[compute-registry-path]`, `[status-cache-path]`, `[write-status-cache]`, `[seal-refusal]` (a config off its seal: the refusal both ledger openers and `ledger checkpoint` return, naming `reseal` or restoring the files — `init` and `reset` both refuse there) |
+| Shared helpers | `cli/commands.rs` | (see file index) | Exit codes, ledger targeting, config loading, active-ledger marker, `[compute-registry-path]`, `[status-cache-path]`, `[write-status-cache]`, `[seal-refusal]` (a config off its seal: the refusal both ledger openers and `ledger checkpoint` return, naming `reseal` or restoring the files — `init` and `reset` both refuse there), `[reseal-command]` (the `sahjhan reseal` that reaches the refused ledger: every ledger has a seal of its own, and `reseal` updates one) |
 | Path anchoring | `cli/commands.rs` | `[resolve-data-dir]`, `[resolve-project-root]` | Resolve `data_dir` and the project root; both delegate to `paths.rs` so they cannot drift |
 | Ledger resolution | `cli/commands.rs` | `[resolve-ledger]`, `[resolved-ledger]`, `[ledger-source]`, `[open-targeted]` | The targeted ledger, once: `ResolvedLedger` carries its path, mode, registry name and the rule that picked it (`LedgerSource`). `open_targeted_ledger` returns it beside the `Ledger`; `status` and every render read it rather than the flags. See Flow: Ledger Resolution Order |
 | Render engine | `cli/commands.rs` | `[render-engine-for]` | The render engine for a `ResolvedLedger` — registry wired in, the entry's name set — so `template_instance_id` reaches the templates however the ledger was picked (holtz#ho-whmfx2g). Every render site builds its engine here |
@@ -493,7 +493,7 @@ current directory. Reach for this module before writing
 | Batch | `cli/batch.rs` | `[cmd-batch]`, `[parse-selector]`, `[select-steps]`, `[items-of]`, `[apply-item]` | `[batches.<name>]`: one transition per item a named query returns; selector flag named by the batch's own `param`; gate refusals are reported per item, not fatal. `[apply-item]` commits and seals each item under its own lock; renders once at the end, under a lock of its own, from the reloaded ledger |
 | Status/sets | `cli/status.rs` | `[cmd-status]`, `[cmd-set-status]`, `[cmd-set-complete]` | Status display + set management; `[cmd-set-complete]` is `[cmd-transition]` for a set a `set complete <set>` transition completes, and records the completion as asked for any other (refused when `set_member_complete` is `restricted`); status warns on missing cache; `--no-gates` skips transition gate evaluation (fast, side-effect-free for hook callers) |
 | Log inspection | `cli/log.rs` | `[cmd-log-dump]`, `[cmd-log-verify]`, `[cmd-log-tail]` | Ledger viewing |
-| Ledger management | `cli/ledger.rs` | `[cmd-ledger-create]`, `[cmd-ledger-list]`, `[cmd-ledger-activate]`, `[cmd-ledger-deactivate]`, `[cmd-ledger-checkpoint]`, etc. | Multi-ledger CRUD; create supports `--from` template + `--activate`, the template's `path_template` anchored on the project root and `--path` on the cwd; activate/deactivate manage active-ledger marker; a checkpoint appends under the manifest lock and seals the ledger |
+| Ledger management | `cli/ledger.rs` | `[cmd-ledger-create]`, `[cmd-ledger-list]`, `[cmd-ledger-activate]`, `[cmd-ledger-deactivate]`, `[cmd-ledger-checkpoint]`, etc. | Multi-ledger CRUD; create seals the ledger to its config and opens no other, so it works while the active one is off its seal; it supports `--from` template + `--activate`, the template's `path_template` anchored on the project root and `--path` on the cwd; activate/deactivate manage active-ledger marker; a checkpoint appends under the manifest lock and seals the ledger |
 | Query | `cli/query.rs` | `[cmd-query]` | SQL queries over events |
 | Render | `cli/render.rs` | `[cmd-render]`, `[cmd-render-dump-context]` | Template rendering; `render` takes the manifest lock before it reads the ledger |
 | Manifest | `cli/manifest_cmd.rs` | `[cmd-manifest-verify]`, `[cmd-manifest-list]` | File integrity; verify, list and restore read under the shared lock |
@@ -1064,6 +1064,12 @@ cli/init.rs [cmd-init]
   → config/mod.rs compute_config_seals()      ← SHA-256 of all eight sealed config files (incl. trusted-callers.toml, vault.toml)
   → ledger/chain.rs init_with_seals()          ← seals stored in genesis entry fields
 
+cli/ledger.rs [cmd-ledger-create]             ← the same two calls, for the ledger it makes; opens no other
+
+cli/ledger.rs [cmd-ledger-import]
+  → ledger/import.rs [import-jsonl] → ledger/chain.rs [ledger-init]  ← no seal: [verify-config-seal] passes it,
+                                                 `ledger verify` warns, `reseal` gives it one
+
 cli/commands.rs [open-ledger] or [open-targeted], or cli/ledger.rs [cmd-ledger-checkpoint]
   → ledger/chain.rs Ledger::open()             ← parse and verify hash chain
   → ledger/chain.rs [verify-config-seal]
@@ -1071,6 +1077,7 @@ cli/commands.rs [open-ledger] or [open-targeted], or cli/ledger.rs [cmd-ledger-c
     → config/mod.rs compute_config_seals()      ← re-hash current files
     → compare: mismatch → ConfigIntegrityViolation
   → cli/commands.rs [seal-refusal]              ← exit 2; the way past is reseal, or the sealed files back
+    → cli/commands.rs [reseal-command]          ← names the refused ledger when a flag picked it
 
 cli/authed_event.rs [cmd-reseal]
   → HMAC proof verification (session key)
@@ -1152,7 +1159,7 @@ environment; drive the built binary with `.current_dir()` / `.env()`.
 | `tests/sahjhan/template_tests.rs` | Template-based ledger creation via cmd_ledger_create |
 | `tests/sahjhan/auth_tests.rs` | Session key generation, restricted events, HMAC auth; `event` refusing the engine's own records undeclared, each naming its writer and appending nothing, while `_checkpoint` and `set_member_complete` still land |
 | `tests/sahjhan/mermaid_tests.rs` | Mermaid stateDiagram-v2 output, hyphen sanitization, gate labels, ASCII tree, cycle detection |
-| `tests/sahjhan/config_integrity_tests.rs` | Config sealing, tamper detection, reseal (and `manifest verify` clean after it, because the reseal seals the ledger it grows), backward compat; the tamper refusal offering only what recovers — `reseal`, or the files restored, which the test does — the same refusal from `ledger checkpoint`, appending nothing; a `config_reseal` recorded through `event` ahead of the edit it covers, refused, and the edit still off its seal; and `reset` with a valid proof refused by the same check (`#[ignore]`, needs a live daemon) |
+| `tests/sahjhan/config_integrity_tests.rs` | Config sealing, tamper detection, reseal (and `manifest verify` clean after it, because the reseal seals the ledger it grows), backward compat; the tamper refusal offering only what recovers — `reseal`, or the files restored, which the test does — the same refusal from `ledger checkpoint`, appending nothing; a `config_reseal` recorded through `event` ahead of the edit it covers, refused, and the edit still off its seal; and `reset` with a valid proof refused by the same check (`#[ignore]`, needs a live daemon); ledgers made after `init` (holtz#ho-2ahqnhv) — a templated, a named and an event-only one each refusing another config with nothing appended, a new run created while the active one is off its seal, `ledger verify` warning on an imported ledger's missing seal, the refusal naming the ledger to reseal, and that command unblocking it alone (`#[ignore]`) |
 | `tests/sahjhan/render_filter_tests.rs` | Custom Tera filters (where_eq, unique_by) |
 | `tests/sahjhan/json_output_tests.rs` | JSON envelope serialization, per-command data structs, CLI --json integration |
 | `tests/sahjhan/horizons1_tests.rs` | HORIZONS-1 mission protocol: status, transitions, gates, sets with --json |

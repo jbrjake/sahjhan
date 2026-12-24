@@ -22,7 +22,8 @@ use super::entry::LedgerError;
 ///
 /// Blank lines are silently skipped. The output ledger starts with a genesis
 /// entry followed by one entry per imported event, each recorded as
-/// `import:<source>`.
+/// `import:<source>`. It carries no config seal: the rows were written under
+/// rules this engine never saw, so there is no config to hold them to.
 pub fn import_jsonl(
     reader: &mut dyn BufRead,
     output_path: &Path,

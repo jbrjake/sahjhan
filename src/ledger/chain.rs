@@ -4,7 +4,7 @@
 //
 // ## Index
 // - Ledger                   — core ledger struct (open, append, reload, verify, tail)
-// - [ledger-init]            Ledger::init()            — create new ledger with genesis entry
+// - [ledger-init]            Ledger::init()            — create new ledger with no config seal (what an import makes)
 // - [ledger-init-with-seals] Ledger::init_with_seals() — create new ledger with config integrity seals in genesis
 // - [ledger-open]            Ledger::open()            — open existing ledger file
 // - [ledger-append]          Ledger::append()          — append hash-chained entry
@@ -51,37 +51,25 @@ impl Ledger {
     // -----------------------------------------------------------------------
 
     // [ledger-init]
-    /// Create a new ledger at `path` with a genesis entry for the given
-    /// protocol. Fails if the file already exists.
+    /// Create a new ledger at `path` with no config seal, so nothing holds it
+    /// to a config. Fails if the file already exists.
+    ///
+    /// Only `ledger import` makes one: its rows were written elsewhere, under
+    /// rules the engine never saw. A command that starts a ledger of the
+    /// protocol's own uses [`Ledger::init_with_seals`] (holtz#ho-2ahqnhv).
     pub fn init(
         path: &Path,
         protocol_name: &str,
         protocol_version: &str,
     ) -> Result<Self, LedgerError> {
-        let genesis = create_genesis(protocol_name, protocol_version, BTreeMap::new());
-
-        // Create (exclusive) — fail if the file already exists.
-        let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
-
-        lock_exclusive_with_timeout(&file, path)?;
-        writeln!(file, "{}", genesis.to_jsonl())?;
-        file.unlock()?;
-
-        let engine = genesis.engine.clone();
-        let protocol = genesis.protocol.clone();
-
-        Ok(Ledger {
-            path: path.to_path_buf(),
-            entries: vec![genesis],
-            engine,
-            protocol,
-        })
+        Self::init_with_seals(path, protocol_name, protocol_version, BTreeMap::new())
     }
 
     // [ledger-init-with-seals]
     /// Create a new ledger at `path` with a genesis entry that includes
     /// config integrity seals. The `config_seals` map is merged into the
     /// genesis entry's fields alongside protocol_name and protocol_version.
+    /// Fails if the file already exists.
     pub fn init_with_seals(
         path: &Path,
         protocol_name: &str,
@@ -90,6 +78,7 @@ impl Ledger {
     ) -> Result<Self, LedgerError> {
         let genesis = create_genesis(protocol_name, protocol_version, config_seals);
 
+        // Create (exclusive) — fail if the file already exists.
         let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
         lock_exclusive_with_timeout(&file, path)?;
         writeln!(file, "{}", genesis.to_jsonl())?;
@@ -401,7 +390,8 @@ impl Ledger {
 
     // [find-effective-seal]
     /// Find the effective config seal: most recent `config_reseal` event,
-    /// or genesis entry seals. Returns `None` for legacy ledgers without seals.
+    /// or genesis entry seals. Returns `None` for a ledger without seals: an
+    /// imported one, or one an older engine made.
     pub fn find_effective_seal(&self) -> Option<BTreeMap<String, String>> {
         // Scan from end for most recent config_reseal event
         for entry in self.entries.iter().rev() {
@@ -441,14 +431,14 @@ impl Ledger {
     /// Verify that current config files match the sealed hashes.
     ///
     /// Returns `Ok(())` if:
-    /// - The ledger has no config seals (legacy ledger — backward compatible)
+    /// - The ledger has no config seals (see [`Ledger::find_effective_seal`])
     /// - All config file hashes match the sealed values
     ///
     /// Returns `Err(ConfigIntegrityViolation)` if any file has been modified.
     pub fn verify_config_seal(&self, config_dir: &Path) -> Result<(), LedgerError> {
         let sealed = match self.find_effective_seal() {
             Some(s) => s,
-            None => return Ok(()), // Legacy ledger — skip verification
+            None => return Ok(()), // Nothing to hold the config to
         };
 
         let current = crate::config::compute_config_seals(config_dir);

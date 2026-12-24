@@ -3,10 +3,10 @@
 // Multi-ledger management commands.
 //
 // ## Index
-// - [cmd-ledger-create] cmd_ledger_create() — register and initialize a new named ledger (direct or template-based); supports --activate
+// - [cmd-ledger-create] cmd_ledger_create() — register and initialize a new named ledger (direct or template-based), sealed to its config; supports --activate
 // - [cmd-ledger-list] cmd_ledger_list() — list registered ledgers
 // - [cmd-ledger-remove] cmd_ledger_remove() — remove a ledger from the registry
-// - [cmd-ledger-verify] cmd_ledger_verify() — verify hash chain integrity of a ledger
+// - [cmd-ledger-verify] cmd_ledger_verify() — verify hash chain integrity of a ledger; warns when its config is off its seal, or it has none
 // - [cmd-ledger-checkpoint] cmd_ledger_checkpoint() — write a checkpoint to a ledger, under the manifest lock
 // - [cmd-ledger-import] cmd_ledger_import() — import bare JSONL from stdin
 // - [cmd-ledger-activate] cmd_ledger_activate() — set active-ledger marker
@@ -14,16 +14,17 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::config::compute_config_seals;
 use crate::ledger::chain::Ledger;
 use crate::ledger::import::import_jsonl;
 use crate::ledger::registry::{LedgerMode, LedgerRegistry};
 
 use super::commands::{
     compute_registry_path, ledger_path, load_config, load_manifest, lock_manifest,
-    read_active_ledger, registry_path_from_config, remove_active_ledger, resolve_config_dir,
-    resolve_data_dir, resolve_project_root, resolve_registry_path, save_manifest, seal_refusal,
-    track_ledger_in_manifest, write_active_ledger, EXIT_CONFIG_ERROR, EXIT_INTEGRITY_ERROR,
-    EXIT_SUCCESS, EXIT_USAGE_ERROR,
+    read_active_ledger, registry_path_from_config, remove_active_ledger, reseal_command,
+    resolve_config_dir, resolve_data_dir, resolve_project_root, resolve_registry_path,
+    save_manifest, seal_refusal, track_ledger_in_manifest, write_active_ledger, LedgerTargeting,
+    EXIT_CONFIG_ERROR, EXIT_INTEGRITY_ERROR, EXIT_SUCCESS, EXIT_USAGE_ERROR,
 };
 use super::output::{CommandOutput, CommandResult, LedgerActivateData, LedgerDeactivateData};
 
@@ -150,10 +151,14 @@ pub fn cmd_ledger_create(
         return EXIT_CONFIG_ERROR;
     }
 
-    match Ledger::init(
+    // Sealed to this config, as `init` seals the default ledger. No other
+    // ledger is opened, so a project whose active run is off its seal can
+    // still start the next one.
+    match Ledger::init_with_seals(
         &ledger_file,
         &config.protocol.name,
         &config.protocol.version,
+        compute_config_seals(&config_path),
     ) {
         Ok(_) => {}
         Err(e) => {
@@ -287,6 +292,10 @@ pub fn cmd_ledger_verify(config_dir: &str, name: Option<&str>, path: Option<&str
     };
 
     // Resolve which ledger to verify
+    let mut targeting = LedgerTargeting {
+        ledger_name: name.map(String::from),
+        ledger_path: path.map(String::from),
+    };
     let ledger_file = if let Some(p) = path {
         PathBuf::from(p)
     } else if let Some(n) = name {
@@ -307,9 +316,11 @@ pub fn cmd_ledger_verify(config_dir: &str, name: Option<&str>, path: Option<&str
         };
         resolve_registry_path(&entry.path, &config)
     } else {
-        // Default: use config data_dir
+        // Default: use config data_dir, whatever the active-ledger marker says
         let data_dir = resolve_data_dir(&config.paths.data_dir);
-        ledger_path(&data_dir)
+        let file = ledger_path(&data_dir);
+        targeting.ledger_path = Some(file.display().to_string());
+        file
     };
 
     let ledger = match Ledger::open(&ledger_file) {
@@ -324,9 +335,19 @@ pub fn cmd_ledger_verify(config_dir: &str, name: Option<&str>, path: Option<&str
         }
     };
 
+    // Warnings, not failures: the user asked about the chain, so show the result
     if let Err(e) = ledger.verify_config_seal(&config_path) {
-        eprintln!("warning: {}\n\nRun 'sahjhan reseal' to update the seal.", e);
-        // Don't fail — the user explicitly asked to verify the chain, show the result
+        eprintln!(
+            "warning: {}\n\nRun '{}' to update the seal.",
+            e,
+            reseal_command(&targeting)
+        );
+    } else if ledger.find_effective_seal().is_none() {
+        eprintln!(
+            "warning: no config seal, so no config is refused on this ledger.\n\n\
+             Run '{}' to seal it to the config as it is now.",
+            reseal_command(&targeting)
+        );
     }
 
     match ledger.verify() {
@@ -404,7 +425,11 @@ pub fn cmd_ledger_checkpoint(
     };
 
     if let Err(e) = ledger.verify_config_seal(&config_path) {
-        let (code, msg) = seal_refusal(e);
+        let targeting = LedgerTargeting {
+            ledger_name: name.map(String::from),
+            ledger_path: None,
+        };
+        let (code, msg) = seal_refusal(e, &targeting);
         eprintln!("{}", msg);
         return code;
     }

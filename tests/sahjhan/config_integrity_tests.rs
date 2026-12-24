@@ -326,6 +326,10 @@ description = "Seal test"
 managed = ["output"]
 data_dir = "output/.sahjhan"
 render_dir = "output"
+
+[ledgers.run]
+description = "Per-run ledger"
+path_template = "output/runs/{template.instance_id}/ledger.jsonl"
 "#,
     )
     .unwrap();
@@ -511,6 +515,246 @@ fn test_cli_a_checkpoint_off_its_seal_offers_both_ways_past() {
 }
 
 // ---------------------------------------------------------------------------
+// Ledgers made by `ledger create` and `ledger import` (holtz#ho-2ahqnhv)
+// ---------------------------------------------------------------------------
+
+fn sahjhan_under(dir: &std::path::Path, config: &str, args: &[&str]) -> assert_cmd::assert::Assert {
+    Command::cargo_bin("sahjhan")
+        .unwrap()
+        .args(["--config-dir", config])
+        .args(args)
+        .current_dir(dir)
+        .assert()
+}
+
+/// Copy `enforcement/` to `other/`, with one gateless transition added.
+fn write_other_config(dir: &std::path::Path) {
+    let other = dir.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    for file in ["protocol.toml", "states.toml", "transitions.toml"] {
+        std::fs::copy(dir.join("enforcement").join(file), other.join(file)).unwrap();
+    }
+    let transitions = other.join("transitions.toml");
+    let sealed = std::fs::read_to_string(&transitions).unwrap();
+    std::fs::write(
+        &transitions,
+        format!(
+            "{}\n[[transitions]]\nfrom = \"idle\"\nto = \"idle\"\ncommand = \"skip\"\ngates = []\n",
+            sealed
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_created_ledger_is_held_to_its_config() {
+    let dir = setup_sealed_dir();
+    write_other_config(dir.path());
+    let creates: [(&[&str], &str); 2] = [
+        (
+            &["ledger", "create", "--from", "run", "1", "--activate"],
+            "output/runs/1/ledger.jsonl",
+        ),
+        (
+            &[
+                "ledger",
+                "create",
+                "--name",
+                "side",
+                "--path",
+                "output/side.jsonl",
+                "--activate",
+            ],
+            "output/side.jsonl",
+        ),
+    ];
+    for (create, path) in creates {
+        sahjhan_under(dir.path(), "enforcement", create).success();
+        let ledger = dir.path().join(path);
+        let before = std::fs::read_to_string(&ledger).unwrap();
+
+        sahjhan_under(dir.path(), "other", &["transition", "skip"])
+            .code(2) // EXIT_INTEGRITY_ERROR
+            .stderr(predicate::str::contains("config integrity violation"))
+            .stderr(predicate::str::contains("transitions.toml"));
+        assert_eq!(
+            std::fs::read_to_string(&ledger).unwrap(),
+            before,
+            "a transition refused on the seal appends nothing to {}",
+            path
+        );
+
+        // The config it was made under still drives it.
+        sahjhan_under(dir.path(), "enforcement", &["transition", "noop"]).success();
+    }
+}
+
+#[test]
+fn an_event_only_ledger_is_held_to_its_config() {
+    let dir = setup_sealed_dir();
+    write_other_config(dir.path());
+    sahjhan_under(
+        dir.path(),
+        "enforcement",
+        &[
+            "ledger",
+            "create",
+            "--name",
+            "project",
+            "--path",
+            "output/project.jsonl",
+            "--mode",
+            "event-only",
+        ],
+    )
+    .success();
+
+    let note = ["--ledger", "project", "event", "note"];
+    sahjhan_under(dir.path(), "other", &note)
+        .code(2)
+        .stderr(predicate::str::contains("config integrity violation"));
+    sahjhan_under(dir.path(), "enforcement", &note).success();
+}
+
+#[test]
+fn a_run_is_created_while_the_active_one_is_off_its_seal() {
+    // A project whose config changed between runs starts its next run on the
+    // new one: the finished run stays sealed to the old, and readable.
+    let dir = setup_sealed_dir();
+    sahjhan_under(
+        dir.path(),
+        "enforcement",
+        &["ledger", "create", "--from", "run", "1", "--activate"],
+    )
+    .success();
+    write_other_config(dir.path());
+    std::fs::copy(
+        dir.path().join("other/transitions.toml"),
+        dir.path().join("enforcement/transitions.toml"),
+    )
+    .unwrap();
+    sahjhan_under(dir.path(), "enforcement", &["status"]).code(2);
+
+    sahjhan_under(
+        dir.path(),
+        "enforcement",
+        &["ledger", "create", "--from", "run", "2", "--activate"],
+    )
+    .success();
+    sahjhan_under(dir.path(), "enforcement", &["transition", "skip"]).success();
+
+    sahjhan_under(
+        dir.path(),
+        "enforcement",
+        &["--ledger", "run-1", "transition", "skip"],
+    )
+    .code(2);
+    sahjhan_under(
+        dir.path(),
+        "enforcement",
+        &[
+            "--ledger", "run-1", "query", "--type", "genesis", "--format", "jsonl",
+        ],
+    )
+    .success()
+    .stdout(predicate::str::contains("genesis"));
+}
+
+#[test]
+fn ledger_verify_says_when_a_ledger_has_no_seal() {
+    let dir = setup_sealed_dir();
+    sahjhan_under(
+        dir.path(),
+        "enforcement",
+        &["ledger", "create", "--from", "run", "1"],
+    )
+    .success();
+    Command::cargo_bin("sahjhan")
+        .unwrap()
+        .args(["--config-dir", "enforcement", "ledger", "import"])
+        .args(["--name", "past", "--path", "output/past.jsonl"])
+        .write_stdin("{\"type\":\"note\"}\n")
+        .current_dir(dir.path())
+        .assert()
+        .success();
+
+    sahjhan_under(
+        dir.path(),
+        "enforcement",
+        &["ledger", "verify", "--name", "run-1"],
+    )
+    .success()
+    .stderr(predicate::str::is_empty());
+    sahjhan_under(
+        dir.path(),
+        "enforcement",
+        &["ledger", "verify", "--name", "past"],
+    )
+    .success()
+    .stdout(predicate::str::contains("chain valid (2 entries)"))
+    .stderr(predicate::str::contains("no config seal"))
+    .stderr(predicate::str::contains("sahjhan reseal --ledger past"));
+}
+
+#[test]
+fn the_seal_refusal_names_the_ledger_to_reseal() {
+    // `reseal` seals the ledger the flags or the marker pick. A refusal on any
+    // other ledger that said only `sahjhan reseal` would reseal the wrong one,
+    // and be refused again.
+    let dir = setup_sealed_dir();
+    for run in ["1", "2"] {
+        sahjhan_under(
+            dir.path(),
+            "enforcement",
+            &["ledger", "create", "--from", "run", run, "--activate"],
+        )
+        .success();
+    }
+    write_other_config(dir.path());
+
+    let default = dir
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("output/.sahjhan/ledger.jsonl");
+    let hint = |args: &[&str], command: &str| {
+        sahjhan_under(dir.path(), "other", args)
+            .stderr(predicate::str::contains(format!("Run '{}'", command)));
+    };
+    hint(&["status"], "sahjhan reseal");
+    hint(
+        &["--ledger", "run-1", "status"],
+        "sahjhan reseal --ledger run-1",
+    );
+    hint(
+        &["--ledger-path", "output/runs/1/ledger.jsonl", "status"],
+        "sahjhan reseal --ledger-path output/runs/1/ledger.jsonl",
+    );
+    hint(
+        &[
+            "ledger",
+            "checkpoint",
+            "--name",
+            "run-1",
+            "--scope",
+            "s",
+            "--snapshot",
+            "s",
+        ],
+        "sahjhan reseal --ledger run-1",
+    );
+    hint(
+        &["ledger", "verify", "--name", "run-1"],
+        "sahjhan reseal --ledger run-1",
+    );
+    // With no flags, `ledger verify` reads the default ledger, not the marker's.
+    hint(
+        &["ledger", "verify"],
+        &format!("sahjhan reseal --ledger-path {}", default.display()),
+    );
+}
+
+// ---------------------------------------------------------------------------
 // Daemon helpers for reseal tests
 // ---------------------------------------------------------------------------
 
@@ -631,6 +875,65 @@ fn test_cli_reseal_with_valid_proof_succeeds() {
         .current_dir(dir.path())
         .assert()
         .success();
+}
+
+#[test]
+#[ignore]
+fn test_cli_reseal_reaches_the_ledger_the_flag_names() {
+    // The command the refusal prints for `run-1` lets `run-1` proceed and
+    // leaves the active `run-2` refused; and `reseal` seals an imported
+    // ledger, which has no seal until then.
+    let dir = setup_sealed_dir();
+    for run in ["1", "2"] {
+        sahjhan_under(
+            dir.path(),
+            "enforcement",
+            &["ledger", "create", "--from", "run", run, "--activate"],
+        )
+        .success();
+    }
+    Command::cargo_bin("sahjhan")
+        .unwrap()
+        .args(["--config-dir", "enforcement", "ledger", "import"])
+        .args(["--name", "past", "--path", "output/past.jsonl"])
+        .write_stdin("{\"type\":\"note\"}\n")
+        .current_dir(dir.path())
+        .assert()
+        .success();
+    let mut daemon = start_daemon(dir.path());
+    wait_for_socket(dir.path());
+
+    let transitions = dir.path().join("enforcement/transitions.toml");
+    let v1 = std::fs::read_to_string(&transitions).unwrap();
+    std::fs::write(&transitions, format!("{}# v2\n", v1)).unwrap();
+    let signed = sahjhan_under(
+        dir.path(),
+        "enforcement",
+        &["sign", "--event-type", "config_reseal"],
+    )
+    .success();
+    let proof = String::from_utf8_lossy(&signed.get_output().stdout)
+        .trim()
+        .to_string();
+    for ledger in ["run-1", "past"] {
+        sahjhan_under(
+            dir.path(),
+            "enforcement",
+            &["reseal", "--ledger", ledger, "--proof", &proof],
+        )
+        .success();
+    }
+    stop_daemon(&mut daemon);
+
+    let status =
+        |ledger: &str| sahjhan_under(dir.path(), "enforcement", &["status", "--ledger", ledger]);
+    status("run-1").success();
+    status("past").success();
+    status("run-2").code(2);
+
+    std::fs::write(&transitions, format!("{}# v3\n", v1)).unwrap();
+    status("run-1").code(2);
+    status("past").code(2);
 }
 
 #[test]

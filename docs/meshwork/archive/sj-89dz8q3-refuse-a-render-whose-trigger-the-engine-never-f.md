@@ -65,3 +65,15 @@ holtz's test: its config as of f5d1d72 exits non-zero and names `SUMMARY.md` and
   Also in this release: `validate` no longer calls `set_member_complete` undefined in `event_types` when `events.toml` doesn't declare it.
   
   Sibling: holtz#ho-esqb98f (`set complete` runs its gates) is sj-mm3twaj, for the same release.
+- 2026-12-24T00:56Z [claude (4f353f17-4cce-4675-ac7a-35b900f4da97)] Released in **sahjhan v0.29.1**: https://github.com/jbrjake/sahjhan/releases/tag/v0.29.1 (published 2026-12-24T00:54Z; release run 51464567236 green, tests on ubuntu and macos and all four builds; tag on 24680b8). The change is 679a9f4, as above.
+  
+  Rerun against the **published** aarch64-darwin binary (SHA256SUMS OK, `gh attestation verify` OK, built from `refs/tags/v0.29.1` at 24680b8):
+  
+  | `sahjhan validate` on holtz's config | 0.29.0 | v0.29.1 |
+  |---|---|---|
+  | as of f5d1d72 | `valid.`, exit 0 | exit 3, naming `SUMMARY.md`, `on_state` and the unknown key `state` |
+  | that entry on `on_transition`, `state` dropped | `valid.`, exit 0 | `valid.`, exit 0 |
+  
+  **For downstream consumers:** pin v0.29.1 with, or after, the commit that puts `SUMMARY.md` on a real trigger. Pinned before it, every sahjhan command in holtz exits 3, `hook eval` included.
+  
+  Sibling: holtz#ho-esqb98f ships in the same release (sj-mm3twaj).

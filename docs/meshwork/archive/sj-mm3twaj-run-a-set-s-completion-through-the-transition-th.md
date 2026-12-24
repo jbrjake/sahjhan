@@ -99,3 +99,19 @@ perspective component` exits non-zero and records nothing.
   - The row's `recorded_by` is `engine:emit:set complete perspective`, so a `query` gate, like `lens_rotate`'s, can require it if holtz wants rows from before the upgrade not to count. `set_covered` can't filter on it.
   
   Sibling: holtz#ho-1xz2eb6 (unknown render trigger) is sj-89dz8q3, for the same release. It refuses holtz's config until `SUMMARY.md` is on a real trigger, so that has to land first.
+- 2026-12-24T00:56Z [claude (4f353f17-4cce-4675-ac7a-35b900f4da97)] Released in **sahjhan v0.29.1**: https://github.com/jbrjake/sahjhan/releases/tag/v0.29.1 (published 2026-12-24T00:54Z; release run 51464567236 green, tests on ubuntu and macos and all four builds; tag on 24680b8). The change is d6eaf7f, with ba07c5f for the raw events, as above.
+  
+  Rerun against the **published** aarch64-darwin binary (SHA256SUMS OK, `gh attestation verify` OK, built from `refs/tags/v0.29.1` at 24680b8), on holtz's `enforcement/` with the `SUMMARY.md` render on a real trigger:
+  
+  | command | 0.29.0 | v0.29.1 |
+  |---|---|---|
+  | in `recon`: `set complete perspective component` | exit 0, recorded | exit 4, nothing recorded |
+  | in `recon`: `lens complete component` | exit 0, recorded | exit 4, nothing recorded |
+  | `event set_member_complete` with all its fields | exit 0, recorded | exit 4, nothing recorded |
+  | in `fix_loop`, no iterations: `set complete perspective component` | exit 0, recorded | exit 1, `two clean iterations required for stability — …`, nothing recorded |
+  | after a completed lens: `transition lens_rotate component` | exit 4 | `perspective_clean → audit` |
+  | at 13/13: `transition all_perspectives` | exit 4 | `perspective_clean → all_perspectives_clean` |
+  
+  **One thing about your test as written.** On holtz's config unedited, `set complete perspective component` also exits non-zero and records nothing on v0.29.1, but for the wrong reason: the config is refused over `SUMMARY.md` (exit 3) before any gate is reached. Fix that entry first, or the test passes without testing this. The attached `holtz-lens-repro.sh` now does it in a copy.
+  
+  **For downstream consumers:** in the commit that pins v0.29.1, or before it, put `SUMMARY.md` on a real trigger and move the 17 test call sites off `event state_transition`. Both are described above.
